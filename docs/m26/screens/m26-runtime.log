@@ -1,0 +1,18 @@
+--------- beginning of main
+12-26 04:52:48.858 26139 26139 I ErciIme : own-window fullscreen handwriting entered
+12-26 05:22:47.185 27163 27254 I ErciLexicon: associations loaded: prefixes=40034
+12-26 05:22:47.186 27163 27254 I ErciLexicon: lexicon loaded: 668845 entries in 16599 ms (associations ready)
+12-26 05:22:48.173 27163 27254 I ErciLexicon: english lexicon loaded: 370721 entries
+12-26 05:25:01.123 27351 27426 I ErciLexicon: associations loaded: prefixes=40034
+12-26 05:25:01.123 27351 27426 I ErciLexicon: lexicon loaded: 668845 entries in 16071 ms (associations ready)
+12-26 05:25:02.252 27351 27426 I ErciLexicon: english lexicon loaded: 370721 entries
+12-26 05:26:28.525 27351 27351 I ErciIme : own-window fullscreen handwriting entered
+12-26 05:28:57.663 27351 27351 I ErciIme : own-window fullscreen handwriting entered
+12-26 05:31:33.145 27351 27351 I ErciIme : own-window fullscreen handwriting entered
+12-26 05:32:37.244 27351 27351 I ErciIme : own-window fullscreen handwriting entered
+12-26 06:36:44.463 28305 28392 I ErciLexicon: associations loaded: prefixes=40001
+12-26 06:36:44.465 28305 28392 I ErciLexicon: lexicon loaded: 615840 entries in 24065 ms (associations ready)
+12-26 06:36:47.800 28305 28392 I ErciLexicon: english lexicon loaded: 370721 entries
+12-26 06:48:27.284 29343 29398 I ErciLexicon: associations loaded: prefixes=40001
+12-26 06:48:27.284 29343 29398 I ErciLexicon: lexicon loaded: 615840 entries in 19140 ms (associations ready)
+12-26 06:48:28.877 29343 29398 I ErciLexicon: english lexicon loaded: 370721 entries

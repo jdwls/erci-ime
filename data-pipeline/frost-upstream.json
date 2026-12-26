@@ -1,0 +1,43 @@
+{
+  "repository": "https://github.com/gaboolic/rime-frost",
+  "commit": "ade959e0964b620c6dadbb90625af899199321c1",
+  "committed_at": "2026-12-26T04:03:17Z",
+  "archived_on": "2026-12-26",
+  "license": {
+    "spdx": "GPL-3.0",
+    "file": "licenses/GPL-3.0.txt",
+    "source": "https://github.com/gaboolic/rime-frost/blob/ade959e0964b620c6dadbb90625af899199321c1/LICENSE"
+  },
+  "usage": "Pinned raw inputs for build_lexicon_frost.py; downloaded originals are kept under data-pipeline/raw-frost/ and are not committed.",
+  "files": [
+    {
+      "path": "cn_dicts/8105.dict.yaml",
+      "bytes": 99367,
+      "sha256": "5a6bb545d07140406208728aeed70706e84279daeee132f10b069cd6387a042a",
+      "upstream_blob_sha1": "9cbfe2acf59bb3124993d4b8b3b271f8e246b72d"
+    },
+    {
+      "path": "cn_dicts/base.dict.yaml",
+      "bytes": 9937947,
+      "sha256": "819cdc83e84889a6eebc4a97e46a6062ae5ab7733d056e38adccdc6479a3079c",
+      "upstream_blob_sha1": "d6f6f637c8f76895740f4ac45a24b9b9a1ca0093"
+    },
+    {
+      "path": "cn_dicts/ext.dict.yaml",
+      "bytes": 7711375,
+      "sha256": "be99d72f2155e45ef57aeb7936a58d44f90e7d4000925e949934f9d7b334ab5e",
+      "upstream_blob_sha1": "aac54e8b75521e3b4457ab954abf0e32e506004a"
+    },
+    {
+      "path": "cn_dicts/others.dict.yaml",
+      "bytes": 149080,
+      "sha256": "58da1e6ad3d7f1893bf30c25cca55eff01a27f9eb5757a8d6d93ae800b45c234",
+      "upstream_blob_sha1": "9e0d88b5db234364dcb67c58865e44109755bb3e"
+    }
+  ],
+  "not_bundled": {
+    "corrections": "Four-column diagnostic pronunciation hints, not queryable pinyin candidates.",
+    "extra_cell_dictionaries": "Optional domain/word supplements and large character tables omitted from the APK to control footprint; not needed for the core Whitefrost word frequencies.",
+    "tencent": "Commented out in upstream rime_frost.dict.yaml."
+  }
+}

@@ -1,70 +1,42 @@
-# data-pipeline：M1 词典构建
+# data-pipeline：白霜拼音中文词库与本地数据构建
 
-把 jieba 词频 + 拼音数据编译成 `app-mobile/src/main/assets/lexicon.bin`（格式见
-`docs/m1/00-M1接口与词典格式.md` 第 3 节）。
+> 当前 APK 的中文词库自 **M26（2026-12-26）** 起为白霜拼音核心表的派生版本，不是下面“历史脚本”的 jieba/THUOCL 产物。迁移范围、实测排名和边界见 [M26 验收记录](../docs/m26/01-M26白霜词库验收记录.md)。
 
-## 数据源（全部 MIT 许可，均已预下载，脚本运行期不联网）
+## 当前入口：白霜拼音 → ERCI v1
 
-| 文件（`data-pipeline/raw/`） | 用途 | 来源 | 版本 / 快照 | 字节 | SHA256 |
-| --- | --- | --- | --- | --- | --- |
-| `dict.txt` | 词表 + 词频 | https://github.com/fxsjy/jieba（`jieba/dict.txt`） | master 分支，下载于 2026-12-13 | 5,071,852 | `7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8` |
-| `phrase_pinyin.txt` | 词组拼音（多音字按词正确） | https://github.com/mozillazg/phrase-pinyin-data（`pinyin.txt`） | v0.20.1（文件头 `# version: 0.20.1`） | 1,257,452 | `8dc18f4d07772759d8a96ca3a0882d5aa8b5db012fe654c71ed5e48a6a457aa8` |
-| `pinyin_data.txt` | 单字拼音（词组缺词时逐字回退，多读音取首读音） | https://github.com/mozillazg/pinyin-data（`pinyin.txt`） | v0.16.1（文件头 `# version: 0.16.1`） | 985,560 | `57f110a03bf8f67a445fc3be2f61dad87bef172f2e9a73ebc3519a2e938d6d0f` |
-
-下载命令（已执行过则跳过）：
+上游：[`gaboolic/rime-frost`](https://github.com/gaboolic/rime-frost)，**GPL-3.0**。固定快照 `ade959e0964b620c6dadbb90625af899199321c1`（2026-12-26），文件字节、SHA-256、上游 blob SHA-1 全在 [`frost-upstream.json`](frost-upstream.json)。不改引擎格式、不联网构建、不需要 PyYAML。
 
 ```powershell
-$raw = 'data-pipeline\raw'
-New-Item -ItemType Directory -Force $raw | Out-Null
-Invoke-WebRequest 'https://raw.githubusercontent.com/fxsjy/jieba/master/jieba/dict.txt' -OutFile "$raw\dict.txt"
-Invoke-WebRequest 'https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/master/pinyin.txt' -OutFile "$raw\phrase_pinyin.txt"
-Invoke-WebRequest 'https://raw.githubusercontent.com/mozillazg/pinyin-data/master/pinyin.txt' -OutFile "$raw\pinyin_data.txt"
-# 若 GitHub raw 超时：curl.exe -L --retry 3 <url> -o <file>
+# 可选：重新下载原始表，默认写到 data-pipeline/raw-frost/（已 gitignore），逐文件校验摘要
+python data-pipeline/fetch_frost.py
+
+# 转换并替换 Android 词库；只依赖 Python 标准库
+python data-pipeline/build_lexicon_frost.py --report build/lexicon-report.json
+
+# 从新 lexicon.bin 重建词语联想（脚本保留历史名字，逻辑按当前词库输入/输出）
+python data-pipeline/build_associations_m18.py
+
+# 转换器单测
+python -m unittest discover -s data-pipeline/tests -p 'test_build_frost.py' -v
 ```
 
-**`raw/` 不入库**：约 7.3 MB 的第三方原始数据不提交版本库，仓库只保留构建产物
-`app-mobile/src/main/assets/lexicon.bin`。根 `.gitignore` 目前没有这条规则（本任务无权改动根
-`.gitignore`），建议维护者在根 `.gitignore` 追加一行 `data-pipeline/raw/`；在此之前请勿
-`git add data-pipeline/raw`。
+随包的 **白霜核心四表**（官方 `rime_frost.dict.yaml` 的主干）：
 
-## 再生成
+| 上游相对路径 | 字节 | 作用 |
+|---|---:|---|
+| `cn_dicts/8105.dict.yaml` | 99,367 | 常用字表 |
+| `cn_dicts/base.dict.yaml` | 9,937,947 | 基础词库 |
+| `cn_dicts/ext.dict.yaml` | 7,711,375 | 扩展词库 |
+| `cn_dicts/others.dict.yaml` | 149,080 | 杂项、补充读音 |
 
-```powershell
-$env:PYTHONUTF8=1
-& 'C:\Users\Adminss\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'data-pipeline\build_lexicon.py'
-& 'C:\Users\Adminss\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'data-pipeline\verify_lexicon.py'
-```
+- 上游行格式 `词<TAB>音节 音节…<TAB>权重`；转换时去空格、校验 a-z 小写、保留原权重。仅收汉字及扩展区/兼容区/`〇`；同 `(拼音,词)` 取最大权重，同词多音保留。空权重0条目按上游保留但排最后。标签排序按拼音 ASCII → 权重降序 → 词 UTF-16 编码序，与 Android 二分查找/排序一致。
+- 当前结果：**615,840 发音记录 / 613,854 个不同词 / 1,956 个多音词 / 16,746,625 字节**，SHA-256 `93e59ab906ab86b57cf9b7eb2c6a736add2aa07504addb857bb0b77bac7f6b24`。原始三列共615,956行，去重后少116条同键记录。机器可读计数、每表哈希、样例排名在 [`docs/m26/lexicon-build-report.json`](../docs/m26/lexicon-build-report.json)。
+- `associations.bin` 当前由新词库生成：146,768 条、2,523,412 字节，SHA-256 `e236dc49cd0214f3bbba0088fd4d6edba2dc8e0e28e01ef8f20577d04dd7d289`。运行时 `LexiconProvider` 对部分高频词有静态精选搭配，优先展示后再补派生结果。
+- **未随包**：官方默认清单中其余可选大字表和细胞词库（`cn_dicts_cell/*` 等，原始文本约44 MB）、上游本就注释掉的 `tencent`、以及只作提示注释的 `corrections`（四列，不是查询码表）。所以这是“白霜核心词库”，不是完整的 librime、语言模型或整个 Rime 方案。需要扩表时从固定上游获取原始表并扩展 `CORE_TABLES` 即可；`fetch_frost.py` 只自动下载当前捆绑四表，不承诺其余大文件镜像可达。
+- 许可：见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 与 [`licenses/GPL-3.0.txt`](../licenses/GPL-3.0.txt)。`raw-frost/` 是本地原始下载缓存，被根 `.gitignore` 的 `data-pipeline/raw-*/` 排除。
 
-`build_lexicon.py` 支持 `--limit`（默认 200000）、`--single-cap`（默认 8000）、`--out`、`--raw-dir`。
-构建是确定性的：重复运行字节完全一致（选词键 `(-freq, word)`、落盘键 `(pinyin, -freq, word)` 均为全序）。
+## 历史构建脚本（M1–M20；不影响当前 APK）
 
-## 当前产物（2026-12-13）
+以下文件保留用于审计旧版本的 jieba/THUOCL/新华等数据来源：`build_lexicon.py`、`build_lexicon_m13.py`、`build_lexicon_m17.py`、`build_lexicon_m20.py`、`verify_lexicon.py`。旧文档说过“raw 不入库”，旧脚本的硬编码路径、数据规模/哈希是各历史阶段的值，可能与本机最终文件不同；请勿再直接运行它们覆盖当前白霜资产。
 
-- 路径：`app-mobile/src/main/assets/lexicon.bin`
-- 条目数 **200,000**；文件 **4,516,374 字节（4.31 MB）**，远低于 8 MB 上限
-- SHA256：`0ba087f5905e5f3606d7c96b41d1f6e1513f0c819184fff8c13786d22e9e7f86`（连续两次构建一致）
-- 字数分布：1 字 7,999 / 2 字 80,742 / 3 字 69,925 / 4 字 41,334
-- 单字词配额 8,000 已用满（最小入选词频 15，单字表共 11,580 条，只保留高频 8,000 条）
-- 拼音来源：词组表命中 **31,185** 条，逐字回退 **168,815** 条
-- 构建耗时约 3–4.5 s（Python 3.12）
-
-## 构建规则
-
-1. 词长 1–4 且全部为 CJK 统一表意文字（U+4E00–U+9FFF）；同词取最高频。
-2. 拼音去声调、只留 a-z；`ü/ǖǘǚǜ` → `v`（`女` = `nv`、`绿` = `lv`）。无法映射的跳过。
-3. 拼音优先取词组表（音节数须与字数一致，否则视为缺词）；缺词逐字回退单字表首读音。
-4. 选词按词频降序、同频按词升序取 200,000 条，其中单字词最多 8,000 条。
-5. 记录按 `pinyin` 升序 → `freq` 降序 → `word` 升序；小端；magic `ERCI`、version 1。
-
-## 已知质量问题
-
-- **逐字回退的多音字风险**：200,000 条中 168,815 条不是词组表直出，其中 72.1%
-  含至少一个多音字；回退只取单字表首读音，词级多音字可能选错。抽样 30 个二字回退词，
-  字母层面大多正确（去声调后不少多音字读音合并，如 `斗` 均为 `dou`），但存在真错例，
-  如 `热轧` 生成 `reya`（应为 `rezha`）。词组表已覆盖大部分高频常用词（`长大`→`zhangda`、
-  `行长`→`hangzhang`、`重庆`→`chongqing`）。
-- **单字表规模受限**：单字词上限 8,000 条把词频 15 以下的生僻字全部挤出（如 `瓧` 因单字表
-  无拼音、`尗` 因频次低而未入选），单字输入覆盖不完整。
-- **词组表覆盖率有限**：`phrase-pinyin-data` 共 47,152 条词组，但其中仅 31,185 条落在本次
-  20 万高频词内（该表以四字成语为主，而高频词以二三字词为主）。
-- **无语气词/儿化特殊处理**：`儿` 统一记 `er`（`女儿` = `nver`），未区分儿化韵。
+`build_english_lexicon.py` 与 `build_handwriting_chars.py` 产出英文词库与手写字符表，M26 未改动。英文资产仍为370,721条、9,220,016字节；中文主词库的当前唯一权威构建入口是 `build_lexicon_frost.py`。

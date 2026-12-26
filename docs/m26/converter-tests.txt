@@ -1,0 +1,9 @@
+test_bad_front_matter_or_columns (test_build_frost.FrostConverterTest.test_bad_front_matter_or_columns) ... ok
+test_cjk_ranges_and_non_cjk (test_build_frost.FrostConverterTest.test_cjk_ranges_and_non_cjk) ... ok
+test_encoding_verifies_and_round_trips (test_build_frost.FrostConverterTest.test_encoding_verifies_and_round_trips) ... ok
+test_parsing_and_bundled_mapping (test_build_frost.FrostConverterTest.test_parsing_and_bundled_mapping) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.067s
+
+OK
