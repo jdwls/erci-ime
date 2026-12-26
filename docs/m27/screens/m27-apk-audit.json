@@ -1,0 +1,69 @@
+[
+  {
+    "path": "E:\\Windows\\Desktop\\item\\Chines IME\\app-mobile\\build\\outputs\\apk\\debug\\app-mobile-debug.apk",
+    "bytes": 60458865,
+    "MiB": 57.66,
+    "sha256": "CDD576289C03C8EAD645CFC4DAC9B5879111BE892C9C1041762CF8CB88C5C8A2",
+    "libs": [
+      [
+        "lib/arm64-v8a/libonnxruntime.so",
+        16035920,
+        16035920
+      ],
+      [
+        "lib/arm64-v8a/libsherpa-onnx-jni.so",
+        4233664,
+        4233664
+      ],
+      [
+        "lib/x86_64/libonnxruntime.so",
+        17800912,
+        17800912
+      ],
+      [
+        "lib/x86_64/libsherpa-onnx-jni.so",
+        4486952,
+        4486952
+      ]
+    ],
+    "lexicon_compressed": 7727297
+  },
+  {
+    "path": "E:\\Windows\\Desktop\\item\\Chines IME\\app-mobile\\build\\outputs\\apk\\device\\debug\\app-mobile-device-debug.apk",
+    "bytes": 36176527,
+    "MiB": 34.5,
+    "sha256": "E0253C0B84FD5D12E280E5ACA4F7D1C358DB4321688CA0E729447C7B07DE52C6",
+    "libs": [
+      [
+        "lib/arm64-v8a/libonnxruntime.so",
+        16035920,
+        16035920
+      ],
+      [
+        "lib/arm64-v8a/libsherpa-onnx-jni.so",
+        4233664,
+        4233664
+      ]
+    ],
+    "lexicon_compressed": 7727297
+  },
+  {
+    "path": "E:\\Windows\\Desktop\\item\\Chines IME\\app-mobile\\build\\outputs\\apk\\emulator\\debug\\app-mobile-emulator-debug.apk",
+    "bytes": 38199281,
+    "MiB": 36.43,
+    "sha256": "3DAF48AC0FDA823A894DE655D9B077F8CDA4962AE1D5822620EBB40B40B0942F",
+    "libs": [
+      [
+        "lib/x86_64/libonnxruntime.so",
+        17800912,
+        17800912
+      ],
+      [
+        "lib/x86_64/libsherpa-onnx-jni.so",
+        4486952,
+        4486952
+      ]
+    ],
+    "lexicon_compressed": 7727297
+  }
+]

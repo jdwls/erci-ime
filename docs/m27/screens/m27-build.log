@@ -1,0 +1,135 @@
+> Task :app-mobile:preBuild UP-TO-DATE
+> Task :app-mobile:preDeviceDebugBuild UP-TO-DATE
+> Task :core-engine:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :asr:preBuild UP-TO-DATE
+> Task :asr:preDebugBuild UP-TO-DATE
+> Task :asr:writeDebugAarMetadata UP-TO-DATE
+> Task :asr:generateDebugResValues UP-TO-DATE
+> Task :asr:generateDebugResources UP-TO-DATE
+> Task :app-mobile:mergeDeviceDebugNativeDebugMetadata NO-SOURCE
+> Task :asr:packageDebugResources UP-TO-DATE
+> Task :app-mobile:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :asr:extractDeepLinksDebug UP-TO-DATE
+> Task :asr:processDebugManifest UP-TO-DATE
+> Task :asr:compileDebugLibraryResources UP-TO-DATE
+> Task :asr:parseDebugLocalResources UP-TO-DATE
+> Task :asr:generateDebugRFile UP-TO-DATE
+> Task :core-engine:compileKotlin UP-TO-DATE
+> Task :core-engine:compileJava NO-SOURCE
+> Task :core-engine:processResources NO-SOURCE
+> Task :core-engine:classes UP-TO-DATE
+> Task :asr:compileDebugAidl UP-TO-DATE
+> Task :asr:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core-engine:jar UP-TO-DATE
+> Task :app-mobile:checkDeviceDebugAarMetadata
+> Task :app-mobile:generateDeviceDebugResValues FROM-CACHE
+> Task :asr:compileDebugKotlin UP-TO-DATE
+> Task :asr:javaPreCompileDebug UP-TO-DATE
+> Task :asr:compileDebugJavaWithJavac UP-TO-DATE
+> Task :asr:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :asr:mergeDebugShaders UP-TO-DATE
+> Task :app-mobile:mapDeviceDebugSourceSetPaths
+> Task :asr:compileDebugShaders NO-SOURCE
+> Task :asr:generateDebugAssets UP-TO-DATE
+> Task :asr:packageDebugAssets UP-TO-DATE
+> Task :asr:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :asr:processDebugJavaRes UP-TO-DATE
+> Task :asr:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :asr:mergeDebugJniLibFolders UP-TO-DATE
+> Task :asr:mergeDebugNativeLibs UP-TO-DATE
+> Task :asr:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :app-mobile:generateDeviceDebugResources
+> Task :app-mobile:packageDeviceDebugResources
+> Task :app-mobile:parseDeviceDebugLocalResources FROM-CACHE
+> Task :app-mobile:createDeviceDebugCompatibleScreenManifests
+> Task :app-mobile:extractDeepLinksDeviceDebug FROM-CACHE
+> Task :app-mobile:processDeviceDebugMainManifest FROM-CACHE
+> Task :app-mobile:processDeviceDebugManifest
+> Task :app-mobile:javaPreCompileDeviceDebug FROM-CACHE
+> Task :app-mobile:mergeDeviceDebugShaders
+> Task :app-mobile:compileDeviceDebugShaders NO-SOURCE
+> Task :app-mobile:generateDeviceDebugAssets UP-TO-DATE
+> Task :app-mobile:mergeDeviceDebugResources
+> Task :app-mobile:mergeDeviceDebugAssets
+> Task :app-mobile:compressDeviceDebugAssets FROM-CACHE
+> Task :app-mobile:desugarDeviceDebugFileDependencies FROM-CACHE
+> Task :app-mobile:processDeviceDebugManifestForPackage
+> Task :app-mobile:checkDeviceDebugDuplicateClasses
+> Task :app-mobile:mergeExtDexDeviceDebug FROM-CACHE
+> Task :app-mobile:mergeLibDexDeviceDebug FROM-CACHE
+> Task :app-mobile:mergeDeviceDebugJniLibFolders
+> Task :app-mobile:validateSigningDeviceDebug
+> Task :app-mobile:writeDeviceDebugAppMetadata
+> Task :app-mobile:writeDeviceDebugSigningConfigVersions
+> Task :app-mobile:preEmulatorDebugBuild UP-TO-DATE
+> Task :app-mobile:mergeEmulatorDebugNativeDebugMetadata NO-SOURCE
+> Task :app-mobile:checkEmulatorDebugAarMetadata
+> Task :app-mobile:generateEmulatorDebugResValues FROM-CACHE
+> Task :app-mobile:mapEmulatorDebugSourceSetPaths
+> Task :app-mobile:generateEmulatorDebugResources
+> Task :app-mobile:mergeEmulatorDebugResources
+> Task :app-mobile:packageEmulatorDebugResources
+> Task :app-mobile:parseEmulatorDebugLocalResources FROM-CACHE
+> Task :app-mobile:createEmulatorDebugCompatibleScreenManifests
+> Task :app-mobile:extractDeepLinksEmulatorDebug FROM-CACHE
+> Task :app-mobile:processEmulatorDebugMainManifest FROM-CACHE
+> Task :app-mobile:processEmulatorDebugManifest
+> Task :app-mobile:mergeDeviceDebugNativeLibs
+> Task :app-mobile:javaPreCompileEmulatorDebug FROM-CACHE
+> Task :app-mobile:mergeEmulatorDebugShaders
+> Task :app-mobile:compileEmulatorDebugShaders NO-SOURCE
+> Task :app-mobile:generateEmulatorDebugAssets UP-TO-DATE
+> Task :app-mobile:mergeEmulatorDebugAssets
+
+> Task :app-mobile:stripDeviceDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libonnxruntime.so, libsherpa-onnx-jni.so.
+
+> Task :app-mobile:compressEmulatorDebugAssets FROM-CACHE
+> Task :app-mobile:processDeviceDebugResources
+> Task :app-mobile:desugarEmulatorDebugFileDependencies FROM-CACHE
+> Task :app-mobile:checkEmulatorDebugDuplicateClasses
+> Task :app-mobile:processEmulatorDebugManifestForPackage
+> Task :app-mobile:mergeExtDexEmulatorDebug FROM-CACHE
+> Task :app-mobile:mergeLibDexEmulatorDebug FROM-CACHE
+> Task :app-mobile:mergeEmulatorDebugJniLibFolders
+> Task :app-mobile:validateSigningEmulatorDebug
+> Task :app-mobile:writeEmulatorDebugAppMetadata
+> Task :app-mobile:writeEmulatorDebugSigningConfigVersions
+> Task :app-mobile:mergeEmulatorDebugNativeLibs
+
+> Task :app-mobile:stripEmulatorDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libonnxruntime.so, libsherpa-onnx-jni.so.
+
+> Task :app-mobile:processEmulatorDebugResources
+
+> Task :app-mobile:compileDeviceDebugKotlin
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ErciImeService.kt:444:15 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ErciImeService.kt:568:18 'fun setBackgroundDrawable(p0: Drawable!): Unit' is deprecated. Deprecated in Java.
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ui/theme/GlassBackdrop.kt:98:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Please add the '@Deprecated' annotation or suppress the diagnostic.
+
+> Task :app-mobile:compileEmulatorDebugKotlin
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ErciImeService.kt:444:15 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ErciImeService.kt:568:18 'fun setBackgroundDrawable(p0: Drawable!): Unit' is deprecated. Deprecated in Java.
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ui/theme/GlassBackdrop.kt:98:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Please add the '@Deprecated' annotation or suppress the diagnostic.
+
+> Task :app-mobile:compileEmulatorDebugJavaWithJavac NO-SOURCE
+> Task :app-mobile:dexBuilderEmulatorDebug
+> Task :app-mobile:compileDeviceDebugJavaWithJavac NO-SOURCE
+> Task :app-mobile:dexBuilderDeviceDebug
+> Task :app-mobile:mergeDeviceDebugGlobalSynthetics FROM-CACHE
+> Task :app-mobile:processDeviceDebugJavaRes
+> Task :app-mobile:mergeEmulatorDebugGlobalSynthetics FROM-CACHE
+> Task :app-mobile:processEmulatorDebugJavaRes
+> Task :app-mobile:mergeProjectDexDeviceDebug
+> Task :app-mobile:mergeProjectDexEmulatorDebug
+> Task :app-mobile:mergeDeviceDebugJavaResource
+> Task :app-mobile:mergeEmulatorDebugJavaResource
+> Task :app-mobile:packageEmulatorDebug
+> Task :app-mobile:createEmulatorDebugApkListingFileRedirect
+> Task :app-mobile:assembleEmulatorDebug
+> Task :app-mobile:packageDeviceDebug
+> Task :app-mobile:createDeviceDebugApkListingFileRedirect
+> Task :app-mobile:assembleDeviceDebug
+
+BUILD SUCCESSFUL in 49s
+94 actionable tasks: 50 executed, 20 from cache, 24 up-to-date

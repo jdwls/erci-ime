@@ -1,0 +1,124 @@
+> Task :asr:preBuild UP-TO-DATE
+> Task :app-mobile:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app-mobile:preBuild UP-TO-DATE
+> Task :asr:preDebugBuild UP-TO-DATE
+> Task :core-engine:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app-mobile:preDeviceDebugBuild UP-TO-DATE
+> Task :app-mobile:generateDeviceDebugResValues UP-TO-DATE
+> Task :app-mobile:generateDeviceDebugResources UP-TO-DATE
+> Task :app-mobile:packageDeviceDebugResources UP-TO-DATE
+> Task :app-mobile:parseDeviceDebugLocalResources UP-TO-DATE
+> Task :app-mobile:createDeviceDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app-mobile:extractDeepLinksDeviceDebug UP-TO-DATE
+> Task :app-mobile:javaPreCompileDeviceDebug UP-TO-DATE
+> Task :app-mobile:preDeviceDebugAndroidTestBuild SKIPPED
+> Task :asr:compileDebugAidl UP-TO-DATE
+> Task :asr:mergeDebugJniLibFolders UP-TO-DATE
+> Task :asr:mergeDebugNativeLibs UP-TO-DATE
+> Task :asr:stripDebugDebugSymbols UP-TO-DATE
+> Task :asr:copyDebugJniLibsProjectAndLocalJars UP-TO-DATE
+> Task :asr:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app-mobile:generateDeviceDebugAndroidTestResValues FROM-CACHE
+> Task :asr:generateDebugResValues UP-TO-DATE
+> Task :app-mobile:extractProguardFiles UP-TO-DATE
+> Task :app-mobile:preDeviceDebugUnitTestBuild UP-TO-DATE
+> Task :asr:generateDebugResources UP-TO-DATE
+> Task :app-mobile:preEmulatorDebugBuild UP-TO-DATE
+> Task :app-mobile:generateEmulatorDebugResValues UP-TO-DATE
+> Task :app-mobile:generateEmulatorDebugResources UP-TO-DATE
+> Task :asr:packageDebugResources UP-TO-DATE
+> Task :core-engine:compileKotlin UP-TO-DATE
+> Task :app-mobile:packageEmulatorDebugResources UP-TO-DATE
+> Task :core-engine:compileJava NO-SOURCE
+> Task :core-engine:processResources NO-SOURCE
+> Task :core-engine:classes UP-TO-DATE
+> Task :asr:parseDebugLocalResources UP-TO-DATE
+> Task :app-mobile:mapDeviceDebugSourceSetPaths UP-TO-DATE
+> Task :core-engine:jar UP-TO-DATE
+> Task :asr:generateDebugRFile UP-TO-DATE
+> Task :app-mobile:mergeDeviceDebugResources UP-TO-DATE
+> Task :app-mobile:mapEmulatorDebugSourceSetPaths UP-TO-DATE
+> Task :app-mobile:mergeEmulatorDebugResources UP-TO-DATE
+> Task :app-mobile:parseEmulatorDebugLocalResources UP-TO-DATE
+> Task :app-mobile:createEmulatorDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app-mobile:extractDeepLinksEmulatorDebug UP-TO-DATE
+> Task :app-mobile:javaPreCompileEmulatorDebug UP-TO-DATE
+> Task :app-mobile:preEmulatorDebugAndroidTestBuild SKIPPED
+> Task :app-mobile:generateEmulatorDebugAndroidTestResValues FROM-CACHE
+> Task :app-mobile:preEmulatorDebugUnitTestBuild UP-TO-DATE
+> Task :asr:compileDebugKotlin UP-TO-DATE
+> Task :asr:extractDebugAnnotations UP-TO-DATE
+> Task :asr:extractDeepLinksForAarDebug UP-TO-DATE
+> Task :asr:javaPreCompileDebug UP-TO-DATE
+> Task :asr:compileDebugJavaWithJavac UP-TO-DATE
+> Task :asr:mergeDebugGeneratedProguardFiles UP-TO-DATE
+> Task :asr:mergeDebugConsumerProguardFiles UP-TO-DATE
+> Task :asr:mergeDebugShaders UP-TO-DATE
+> Task :asr:compileDebugShaders NO-SOURCE
+> Task :asr:generateDebugAssets UP-TO-DATE
+> Task :asr:packageDebugAssets UP-TO-DATE
+> Task :asr:prepareDebugArtProfile UP-TO-DATE
+> Task :asr:prepareLintJarForPublish UP-TO-DATE
+> Task :asr:processDebugManifest UP-TO-DATE
+> Task :asr:processDebugJavaRes UP-TO-DATE
+> Task :asr:mergeDebugJavaResource UP-TO-DATE
+> Task :asr:syncDebugLibJars UP-TO-DATE
+> Task :asr:writeDebugAarMetadata UP-TO-DATE
+> Task :app-mobile:checkDeviceDebugAarMetadata UP-TO-DATE
+> Task :asr:bundleDebugLocalLintAar UP-TO-DATE
+> Task :app-mobile:checkEmulatorDebugAarMetadata UP-TO-DATE
+> Task :asr:extractDeepLinksDebug UP-TO-DATE
+> Task :asr:compileDebugLibraryResources UP-TO-DATE
+> Task :asr:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :app-mobile:processDeviceDebugMainManifest UP-TO-DATE
+> Task :asr:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :asr:createFullJarDebug UP-TO-DATE
+> Task :app-mobile:processDeviceDebugManifest UP-TO-DATE
+> Task :asr:writeDebugLintModelMetadata UP-TO-DATE
+> Task :app-mobile:processDeviceDebugManifestForPackage UP-TO-DATE
+> Task :asr:extractProguardFiles UP-TO-DATE
+> Task :asr:generateDebugLintModel UP-TO-DATE
+> Task :app-mobile:processDeviceDebugResources UP-TO-DATE
+> Task :asr:lintAnalyzeDebug UP-TO-DATE
+> Task :asr:preDebugAndroidTestBuild UP-TO-DATE
+> Task :asr:generateDebugAndroidTestResValues UP-TO-DATE
+> Task :asr:generateDebugAndroidTestLintModel UP-TO-DATE
+> Task :asr:preDebugUnitTestBuild UP-TO-DATE
+> Task :asr:generateDebugUnitTestLintModel UP-TO-DATE
+> Task :asr:lintAnalyzeDebugAndroidTest UP-TO-DATE
+> Task :app-mobile:compileDeviceDebugKotlin UP-TO-DATE
+> Task :app-mobile:compileDeviceDebugJavaWithJavac NO-SOURCE
+> Task :asr:lintAnalyzeDebugUnitTest UP-TO-DATE
+> Task :app-mobile:generateDeviceDebugLintReportModel
+> Task :app-mobile:processEmulatorDebugMainManifest UP-TO-DATE
+> Task :app-mobile:processEmulatorDebugManifest UP-TO-DATE
+> Task :app-mobile:processEmulatorDebugManifestForPackage UP-TO-DATE
+> Task :app-mobile:processEmulatorDebugResources UP-TO-DATE
+> Task :app-mobile:compileEmulatorDebugKotlin UP-TO-DATE
+> Task :app-mobile:compileEmulatorDebugJavaWithJavac NO-SOURCE
+> Task :app-mobile:generateEmulatorDebugLintReportModel
+> Task :app-mobile:bundleDeviceDebugClassesToCompileJar
+> Task :app-mobile:generateDeviceDebugAndroidTestLintModel
+> Task :app-mobile:generateDeviceDebugUnitTestLintModel
+> Task :app-mobile:bundleEmulatorDebugClassesToCompileJar
+> Task :app-mobile:generateEmulatorDebugAndroidTestLintModel
+> Task :app-mobile:generateEmulatorDebugUnitTestLintModel
+> Task :app-mobile:lintAnalyzeDeviceDebugAndroidTest
+> Task :app-mobile:lintAnalyzeDeviceDebugUnitTest
+> Task :app-mobile:lintAnalyzeEmulatorDebugAndroidTest
+> Task :app-mobile:lintAnalyzeEmulatorDebugUnitTest
+> Task :app-mobile:lintAnalyzeDeviceDebug
+> Task :app-mobile:lintAnalyzeEmulatorDebug
+
+> Task :app-mobile:lintReportEmulatorDebug
+Wrote HTML report to file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/build/reports/lint-results-emulatorDebug.html
+
+> Task :app-mobile:lintEmulatorDebug
+
+> Task :app-mobile:lintReportDeviceDebug
+Wrote HTML report to file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/build/reports/lint-results-deviceDebug.html
+
+> Task :app-mobile:lintDeviceDebug
+
+BUILD SUCCESSFUL in 1m 23s
+94 actionable tasks: 18 executed, 2 from cache, 74 up-to-date
