@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+app-mobile/build/
+tools/
+local.properties
+*.iml
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 临时
+tmp/
+.tmp/
+.agent-teams/
+.kotlin/
+__pycache__/
+*.pyc
+data-pipeline/raw/
+data-pipeline/raw-*/

@@ -1,0 +1,18 @@
+{
+  "version": "2024-07-17",
+  "url": "https://modelscope.cn/models/aihohu/SenseVoiceSmall-ONNX-INT8/resolve/master/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+  "archiveSha256": "7D1EFA2138A65B0B488DF37F8B89E3D91A60676E416F515B952358D83DFD347E",
+  "archiveSize": 163002883,
+  "files": [
+    {
+      "path": "sensevoice/model.int8.onnx",
+      "size": 239233841,
+      "sha256": "C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51"
+    },
+    {
+      "path": "sensevoice/tokens.txt",
+      "size": 315894,
+      "sha256": "F449EB28DC567533D7FA59BE34E2ABCA8784F771850C78A47FB731A31429A1DC"
+    }
+  ]
+}

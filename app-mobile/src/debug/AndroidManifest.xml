@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- M12：M0 探针仅供 adb 显式启动（am start -n com.erci.ime/.M0ProbeActivity），
+             不再声明 LAUNCHER；应用图标统一进入主 Manifest 的 SettingsActivity。 -->
+        <activity
+            android:name=".M0ProbeActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:windowSoftInputMode="stateVisible" />
+    </application>
+</manifest>

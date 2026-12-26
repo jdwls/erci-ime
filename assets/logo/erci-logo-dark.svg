@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-labelledby="erciDarkTitle erciDarkDesc">
+  <title id="erciDarkTitle">二词输入法 Erci IME 深底标志</title>
+  <desc id="erciDarkDesc">纸白圆角方底、墨色两笔「二」与朱砂句点，用于深色界面上的贴片位；底色与图形为浅色版本的明暗反转。</desc>
+
+  <!-- 底：纸白圆角方形（深色界面上的“纸片”） -->
+  <rect id="tile" x="0" y="0" width="108" height="108" rx="24" fill="#F6F3EC"/>
+
+  <!-- 上笔 / 下笔：墨色两笔「二」 -->
+  <path id="stroke-first" fill="#12333B" d="M34.5 39 H59.5 A2.5 2.5 0 0 1 62 41.5 V46.5 A2.5 2.5 0 0 1 59.5 49 H34.5 A2.5 2.5 0 0 1 32 46.5 V41.5 A2.5 2.5 0 0 1 34.5 39 Z"/>
+  <path id="stroke-next" fill="#12333B" d="M29.5 59 H64.5 A2.5 2.5 0 0 1 67 61.5 V66.5 A2.5 2.5 0 0 1 64.5 69 H29.5 A2.5 2.5 0 0 1 27 66.5 V61.5 A2.5 2.5 0 0 1 29.5 59 Z"/>
+
+  <!-- 点：朱砂句点（纸白底上用较深的 accent.text，对比 4.66:1） -->
+  <circle id="dot" cx="76" cy="64" r="5" fill="#B84A34"/>
+</svg>

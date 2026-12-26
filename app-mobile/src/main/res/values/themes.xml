@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        设置页壳主题：只负责“无 ActionBar、无标题”，全部颜色由 SettingsActivity 按 ThemePalette 编程式设置，
+        所以纸墨/夜墨/青瓷/跟随系统 切换时不会残留系统默认的浅色/深色控件配色。
+    -->
+    <style name="ErciSettingsTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+
+    <!--
+        M24 输入法自身主题：普通键盘仍由根视图 GlassBackdropDrawable 着色；
+        IME 窗口与 Android 全屏输入法内部的 mFullscreenArea 都不得铺不透明底，
+        否则透明手写会只透出系统主题色而非宿主页面。
+    -->
+    <style name="ErciImeTheme" parent="@android:style/Theme.InputMethod">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:imeFullscreenBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+    </style>
+</resources>

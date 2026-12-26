@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 二词输入法 · Android 自适应图标（草案，待 Lead 放到 app-mobile/src/main/res/mipmap-anydpi-v26/ic_launcher.xml）
+     background：纯色 @color/erci_brand_ink (#12333B)，不可透明。
+     foreground：纸白两笔「二」+句点，108dp 画布居中，图形位于 66dp 安全区圆内。
+     monochrome：API 33+ 主题图标层（全白 alpha 形状供系统 tint）；API 26–32 的 AdaptiveIconDrawable 会忽略未知子标签。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/erci_brand_ink"/>
+    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
+</adaptive-icon>

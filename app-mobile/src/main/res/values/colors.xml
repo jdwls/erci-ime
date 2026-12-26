@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 二词输入法 · 品牌墨色：用作自适应图标背景层（DS-00 §2.7：纯色 #12333B，不得透明）。 -->
+<resources>
+    <color name="erci_brand_ink">#12333B</color>
+</resources>

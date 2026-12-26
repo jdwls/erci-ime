@@ -1,0 +1,82 @@
+> Task :asr:preBuild UP-TO-DATE
+> Task :core-engine:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :asr:preDebugBuild UP-TO-DATE
+> Task :asr:writeDebugAarMetadata UP-TO-DATE
+> Task :app-mobile:preBuild UP-TO-DATE
+> Task :app-mobile:preDebugBuild UP-TO-DATE
+> Task :asr:generateDebugResValues UP-TO-DATE
+> Task :asr:generateDebugResources UP-TO-DATE
+> Task :asr:packageDebugResources UP-TO-DATE
+> Task :app-mobile:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :asr:extractDeepLinksDebug UP-TO-DATE
+> Task :app-mobile:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :asr:processDebugManifest UP-TO-DATE
+> Task :asr:compileDebugLibraryResources UP-TO-DATE
+> Task :asr:parseDebugLocalResources UP-TO-DATE
+> Task :asr:generateDebugRFile UP-TO-DATE
+> Task :app-mobile:checkDebugAarMetadata UP-TO-DATE
+> Task :app-mobile:generateDebugResValues UP-TO-DATE
+> Task :app-mobile:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app-mobile:generateDebugResources UP-TO-DATE
+> Task :app-mobile:mergeDebugResources UP-TO-DATE
+> Task :asr:compileDebugAidl UP-TO-DATE
+> Task :asr:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app-mobile:packageDebugResources UP-TO-DATE
+> Task :core-engine:compileKotlin UP-TO-DATE
+> Task :app-mobile:parseDebugLocalResources UP-TO-DATE
+> Task :core-engine:compileJava NO-SOURCE
+> Task :app-mobile:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app-mobile:extractDeepLinksDebug UP-TO-DATE
+> Task :core-engine:processResources NO-SOURCE
+> Task :core-engine:classes UP-TO-DATE
+> Task :app-mobile:processDebugMainManifest UP-TO-DATE
+> Task :app-mobile:processDebugManifest UP-TO-DATE
+> Task :core-engine:jar UP-TO-DATE
+> Task :app-mobile:processDebugManifestForPackage UP-TO-DATE
+> Task :app-mobile:processDebugResources UP-TO-DATE
+> Task :app-mobile:javaPreCompileDebug UP-TO-DATE
+> Task :app-mobile:mergeDebugShaders UP-TO-DATE
+> Task :app-mobile:compileDebugShaders NO-SOURCE
+> Task :app-mobile:generateDebugAssets UP-TO-DATE
+> Task :app-mobile:desugarDebugFileDependencies UP-TO-DATE
+> Task :asr:compileDebugKotlin UP-TO-DATE
+> Task :asr:javaPreCompileDebug UP-TO-DATE
+> Task :app-mobile:checkDebugDuplicateClasses UP-TO-DATE
+> Task :asr:compileDebugJavaWithJavac UP-TO-DATE
+> Task :asr:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :asr:mergeDebugShaders UP-TO-DATE
+> Task :asr:compileDebugShaders NO-SOURCE
+> Task :asr:generateDebugAssets UP-TO-DATE
+> Task :app-mobile:mergeExtDexDebug UP-TO-DATE
+> Task :asr:packageDebugAssets UP-TO-DATE
+> Task :asr:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :asr:processDebugJavaRes UP-TO-DATE
+> Task :asr:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :asr:mergeDebugJniLibFolders UP-TO-DATE
+> Task :asr:mergeDebugNativeLibs UP-TO-DATE
+> Task :asr:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :app-mobile:mergeDebugAssets UP-TO-DATE
+> Task :app-mobile:compressDebugAssets UP-TO-DATE
+> Task :app-mobile:mergeLibDexDebug UP-TO-DATE
+> Task :app-mobile:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app-mobile:mergeDebugNativeLibs UP-TO-DATE
+> Task :app-mobile:stripDebugDebugSymbols UP-TO-DATE
+> Task :app-mobile:validateSigningDebug UP-TO-DATE
+> Task :app-mobile:writeDebugAppMetadata UP-TO-DATE
+> Task :app-mobile:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :app-mobile:compileDebugKotlin
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ErciImeService.kt:444:15 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///E:/Windows/Desktop/item/Chines%20IME/app-mobile/src/main/java/com/erci/ime/ErciImeService.kt:568:18 'fun setBackgroundDrawable(p0: Drawable!): Unit' is deprecated. Deprecated in Java.
+
+> Task :app-mobile:compileDebugJavaWithJavac NO-SOURCE
+> Task :app-mobile:dexBuilderDebug
+> Task :app-mobile:mergeDebugGlobalSynthetics UP-TO-DATE
+> Task :app-mobile:processDebugJavaRes UP-TO-DATE
+> Task :app-mobile:mergeDebugJavaResource UP-TO-DATE
+> Task :app-mobile:mergeProjectDexDebug
+> Task :app-mobile:packageDebug
+> Task :app-mobile:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :app-mobile:assembleDebug
+
+BUILD SUCCESSFUL in 44s
+59 actionable tasks: 4 executed, 55 up-to-date

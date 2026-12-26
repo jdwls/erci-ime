@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 二词输入法 · 品牌图标用色片段（草案，待 Lead 并入 app-mobile/src/main/res/values/colors.xml）
+     erci_brand_ink 同时用作自适应图标背景层（DS-00 §2.7：纯品牌墨色 #12333B，不得透明）。
+     若整合时 res/values/colors.xml 已由主题任务创建，请把本 <color> 合并进去，不要整文件覆盖。 -->
+<resources>
+    <color name="erci_brand_ink">#12333B</color>
+</resources>

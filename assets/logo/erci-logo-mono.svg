@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-labelledby="erciMonoTitle erciMonoDesc">
+  <title id="erciMonoTitle">二词输入法 Erci IME 单色标志</title>
+  <desc id="erciMonoDesc">透明底，单一墨色绘制两笔「二」与句点；图形位于 66×66 安全区正中，可直接用于 Android 自适应图标前景层或水印；深底使用时把 fill 统一替换为 #F6F3EC。</desc>
+
+  <g id="mark" fill="#12333B">
+    <path id="stroke-first" d="M34.5 39 H59.5 A2.5 2.5 0 0 1 62 41.5 V46.5 A2.5 2.5 0 0 1 59.5 49 H34.5 A2.5 2.5 0 0 1 32 46.5 V41.5 A2.5 2.5 0 0 1 34.5 39 Z"/>
+    <path id="stroke-next" d="M29.5 59 H64.5 A2.5 2.5 0 0 1 67 61.5 V66.5 A2.5 2.5 0 0 1 64.5 69 H29.5 A2.5 2.5 0 0 1 27 66.5 V61.5 A2.5 2.5 0 0 1 29.5 59 Z"/>
+    <circle id="dot" cx="76" cy="64" r="5"/>
+  </g>
+</svg>

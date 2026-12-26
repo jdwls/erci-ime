@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 语音链路所需权限：录音 + 前台服务（microphone type，Android 14 必填）。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <application>
+        <!-- 语音识别服务：跑在 :asr 进程，仅应用内显式绑定（不导出）。 -->
+        <service
+            android:name="com.erci.asr.AsrService"
+            android:exported="false"
+            android:process=":asr"
+            android:foregroundServiceType="microphone" />
+    </application>
+
+</manifest>

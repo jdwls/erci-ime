@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-labelledby="erciTitle erciDesc">
+  <title id="erciTitle">二词输入法 Erci IME 标志</title>
+  <desc id="erciDesc">墨色圆角方底，纸白两笔构成「二」，右侧朱砂点为句读落点；整体居中于 66×66 安全区。</desc>
+
+  <!-- 底：墨色圆角方形（108×108，圆角 24，对应圆角 token 24） -->
+  <rect id="tile" x="0" y="0" width="108" height="108" rx="24" fill="#12333B"/>
+
+  <!-- 上笔：第一笔 / 已上屏的第一个词（30×10，居中于 x=47，y=39–49） -->
+  <path id="stroke-first" fill="#F6F3EC" d="M34.5 39 H59.5 A2.5 2.5 0 0 1 62 41.5 V46.5 A2.5 2.5 0 0 1 59.5 49 H34.5 A2.5 2.5 0 0 1 32 46.5 V41.5 A2.5 2.5 0 0 1 34.5 39 Z"/>
+
+  <!-- 下笔：第二笔 / 联想出的下一个词（40×10，左右各外扩 5，y=59–69） -->
+  <path id="stroke-next" fill="#F6F3EC" d="M29.5 59 H64.5 A2.5 2.5 0 0 1 67 61.5 V66.5 A2.5 2.5 0 0 1 64.5 69 H29.5 A2.5 2.5 0 0 1 27 66.5 V61.5 A2.5 2.5 0 0 1 29.5 59 Z"/>
+
+  <!-- 点：朱砂句点 / 词与词之间的落点（直径 10 = 笔画厚度；圆心 76,64） -->
+  <circle id="dot" cx="76" cy="64" r="5" fill="#D96A50"/>
+</svg>
