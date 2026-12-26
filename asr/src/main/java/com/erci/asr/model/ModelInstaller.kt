@@ -38,9 +38,9 @@ sealed class InstallResult {
 }
 
 /**
- * SenseVoice 模型安装器：下载 -> 校验 -> 解压 -> 逐文件校验 -> 原子落盘。
+ * FunASR Paraformer 模型安装器：下载 -> 校验 -> 解压 -> 逐文件校验 -> 原子落盘。
  *
- * - 运行期目录：`filesDir/models/sensevoice/{model.int8.onnx,tokens.txt}`
+ * - 运行期目录：`filesDir/models/paraformer/{model_quant_sherpa.with_runtime_opt.ort,tokens.txt}`
  * - 下载目录：`filesDir/downloads/model.tar.bz2`（临时文件 `.part`，成功后删除归档）
  * - 线程：同步阻塞，下载/解压/哈希都在调用线程执行。**必须从工作线程调用**，
  *   主线程调用会被系统以 `NetworkOnMainThreadException` 拒绝，最终转成 [InstallResult.Failed]。
@@ -52,7 +52,7 @@ object ModelInstaller {
 
     private const val TAG = "ModelInstaller"
     private const val MANIFEST_ASSET = "model-manifest.json"
-    private const val MODEL_SUBDIR = "models/sensevoice"
+    private const val MODEL_SUBDIR = "models/paraformer"
     private const val DOWNLOAD_SUBDIR = "downloads"
     private const val ARCHIVE_NAME = "model.tar.bz2"
     private const val PART_SUFFIX = ".part"

@@ -20,14 +20,16 @@ object AsrConfig {
     const val AUDIO_CHANNEL = AudioFormat.CHANNEL_IN_MONO
     const val AUDIO_ENCODING = AudioFormat.ENCODING_PCM_16BIT
 
-    // 运行期模型目录（应用私有）。
-    const val MODEL_DIR = "models/sensevoice"
-    const val MODEL_FILE = "model.int8.onnx"
+    // M28：FunASR Paraformer-zh 的 ORT 封装；最小运行时只接受 ORT 格式。
+    // 独立 models/paraformer 目录与旧 SenseVoice 文件隔离，不需要篡改或复用旧权重。
+    const val MODEL_DIR = "models/paraformer"
+    // 与发布归档内经过校验的文件名保持一致，安装器按 basename 原子落盘。
+    const val MODEL_FILE = "model_quant_sherpa.with_runtime_opt.ort"
     const val TOKENS_FILE = "tokens.txt"
     const val VAD_DIR = "models/vad"
-    const val VAD_FILE = "silero_vad.onnx"
-    const val VAD_ASSET = "silero_vad.onnx"
-    const val VAD_BYTES = 1_807_522L
+    const val VAD_FILE = "silero_vad.ort"
+    const val VAD_ASSET = "silero_vad.ort"
+    const val VAD_BYTES = 1_921_816L
 
     // 空闲 30s 释放模型与录音。
     const val IDLE_RELEASE_MS = 30_000L

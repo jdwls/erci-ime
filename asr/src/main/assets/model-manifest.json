@@ -1,18 +1,18 @@
 {
-  "version": "2024-07-17",
-  "url": "https://modelscope.cn/models/aihohu/SenseVoiceSmall-ONNX-INT8/resolve/master/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
-  "archiveSha256": "7D1EFA2138A65B0B488DF37F8B89E3D91A60676E416F515B952358D83DFD347E",
-  "archiveSize": 163002883,
+  "version": "paraformer-zh-int8-ort-2025-10-07-sherpa-m28",
+  "url": "https://github.com/jdwls/erci-ime/releases/download/v0.1.0-m28-funasr-slim/paraformer-zh-int8-ort-m28.tar.bz2",
+  "archiveSha256": "84ebf76844fba589b6a399d76ba154b386bb62f1ef59fcfe0d7b588ade39aedb",
+  "archiveSize": 226801876,
   "files": [
     {
-      "path": "sensevoice/model.int8.onnx",
-      "size": 239233841,
-      "sha256": "C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51"
+      "path": "paraformer/model_quant_sherpa.with_runtime_opt.ort",
+      "size": 238643008,
+      "sha256": "838b3373b1cecf32e52cdacf750175ab750d2bc1b01a622ec4bf1765259fac1b"
     },
     {
-      "path": "sensevoice/tokens.txt",
-      "size": 315894,
-      "sha256": "F449EB28DC567533D7FA59BE34E2ABCA8784F771850C78A47FB731A31429A1DC"
+      "path": "paraformer/tokens.txt",
+      "size": 84160,
+      "sha256": "6abd232d5b0b0ae29c062a06c658c199514f30d89c963d96e4beec2587b9bc7a"
     }
   ]
 }

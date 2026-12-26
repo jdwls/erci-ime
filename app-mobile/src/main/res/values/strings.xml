@@ -65,9 +65,9 @@
     <string name="settings_section_input">输入法</string>
     <string name="settings_section_lexicon">词库</string>
     <string name="settings_section_voice_model">语音转文字模型</string>
-    <string name="settings_voice_model_title">SenseVoiceSmall · int8 量化 ONNX</string>
-    <string name="settings_voice_model_version">模型版本 2024-07-17 · 设备端 CPU 离线推理</string>
-    <string name="settings_voice_model_languages">自动识别中文、英语、日语、韩语、粤语；启用逆文本正则化，让数字与格式更自然。</string>
+    <string name="settings_voice_model_title">Paraformer-zh · int8 ORT（FunASR）</string>
+    <string name="settings_voice_model_version">模型版本 2025-10-07 导出 · 设备端 CPU 离线推理</string>
+    <string name="settings_voice_model_languages">FunASR 中文主力模型，面向普通话识别；当前输出汉字数字，标点可能少于原模型。</string>
     <string name="settings_voice_model_ready">模型文件已在本机，语音输入时校验并加载</string>
     <string name="settings_voice_model_missing">尚未下载，首次使用语音输入时联网获取</string>
     <string name="settings_voice_model_size">主模型 %1$s MB + 词表 %2$s MB</string>

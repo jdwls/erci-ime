@@ -34,6 +34,6 @@ android {
 }
 
 dependencies {
-    // SenseVoice 官方发布包是 tar.bz2，Android 无内置 bzip2；只加这一个 Apache-2.0 依赖。
+    // M28 主模型归档仍为 tar.bz2，Android 无内置 bzip2；只加这一个 Apache-2.0 依赖。
     implementation("org.apache.commons:commons-compress:1.26.2")
 }

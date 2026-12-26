@@ -8,7 +8,7 @@ import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
@@ -80,11 +80,8 @@ class AsrEngine private constructor(
                     config = OfflineRecognizerConfig(
                         featConfig = FeatureConfig(AsrConfig.SAMPLE_RATE, 80),
                         modelConfig = OfflineModelConfig(
-                            senseVoice = OfflineSenseVoiceModelConfig(
-                                model = modelPath.absolutePath,
-                                language = "auto",
-                                useInverseTextNormalization = true,
-                            ),
+                            // M28：FunASR Paraformer-large（中文为主）非自回归离线识别。
+                            paraformer = OfflineParaformerModelConfig(model = modelPath.absolutePath),
                             tokens = tokensPath.absolutePath,
                             numThreads = 2,
                             provider = "cpu",
@@ -126,7 +123,7 @@ class AsrEngine private constructor(
             return AsrEngine(recognizer, vad)
         }
 
-        /** 缺失/损坏时把 assets/silero_vad.onnx 拷到 files/models/vad/。 */
+        /** 缺失/损坏时把预转换的 assets/silero_vad.ort 拷到 files/models/vad/。 */
         private fun ensureVadAsset(context: Context): File {
             val vadDir = File(context.filesDir, AsrConfig.VAD_DIR)
             val vadFile = File(vadDir, AsrConfig.VAD_FILE)
@@ -189,7 +186,7 @@ class AsrEngine private constructor(
     }
 }
 
-/** 文本后处理：去 SenseVoice 特殊标签、压空白、去首尾空白；空串不上屏由调用方判断。 */
+/** 文本后处理：兼容保留标签清理、压空白、去首尾空白；空串不上屏由调用方判断。 */
 internal object TextPostProcess {
     private val TAG_PATTERN = Regex("<\\|[^|]*\\|>")
     private val SPACE_PATTERN = Regex("[ \\t\\r\\n\\u3000]+")
