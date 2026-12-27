@@ -53,7 +53,16 @@ class LexiconProvider(context: Context) {
 
     fun pinyinOfCurrentSuggestion(word: String): String? = candidatePinyin[word]
 
-    fun clearCurrentSuggestions() { candidatePinyin = emptyMap() }
+    /** 本轮静态候选中、拼音与输入完全相等的词；更长前缀词不在该组。 */
+    @Volatile
+    private var candidateExactWords: Set<String> = emptySet()
+
+    fun exactSuggestionWords(): Set<String> = candidateExactWords
+
+    fun clearCurrentSuggestions() {
+        candidatePinyin = emptyMap()
+        candidateExactWords = emptySet()
+    }
 
     @Volatile
     private var state = State.IDLE
@@ -85,9 +94,12 @@ class LexiconProvider(context: Context) {
         val current = lexicon ?: return emptyList()
         return try {
             candidatePinyin = emptyMap()
+            candidateExactWords = emptySet()
             val exact = current.lookup(prefix, limit)
             if (exact.isNotEmpty()) {
+                val normalized = AssociativeSuggester.normalizeQuery(prefix)
                 candidatePinyin = exact.associate { it.word to it.pinyin }
+                candidateExactWords = exact.filter { it.pinyin == normalized }.map { it.word }.toSet()
                 return exact.map { it.word }
             }
             // M19 错拼纠错：对长度 >=3 的拼音做一次相邻换位/漏键/错键（键盘邻键）纠正，

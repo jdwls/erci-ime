@@ -68,6 +68,9 @@ class UserWordStore(context: Context) {
         return candidates.sortedWith(compareByDescending<String> { counts[it] ?: 0 })
     }
 
+    /** 只读次数快照，供分层排序在精确整词组内部做个人优先，绝不允许跨组插队。 */
+    @Synchronized fun usageCounts(): Map<String, Int> = readCounts()
+
     @Synchronized fun size(): Int = readCounts().size
 
     @Synchronized fun clear() {

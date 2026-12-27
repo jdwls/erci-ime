@@ -10,6 +10,7 @@ import com.erci.ime.editor.EditorResult
 import com.erci.ime.editor.EditorSession
 import com.erci.ime.editor.AiCaptureResult
 import com.erci.ime.editor.AiReplaceResult
+import com.erci.engine.CandidateOrderer
 import com.erci.engine.ai.AiTextTarget
 import com.erci.ime.memory.UserWordStore
 
@@ -513,11 +514,14 @@ class InputController(
         } else if (english) {
             lexiconProvider.suggestEnglish(prefix, MAX_CANDIDATES).map { englishCaseLike(it) }
         } else {
-            // M30：静态候选（含简拼 zmy → 怎么样）先统一排序，再把用户实际选过的词提到最前。
-            // 别名记忆兜底并集，避免旧版记忆或本次已学词不在当前前30候选时被丢掉。
-            val learned = userWords.suggest(prefix, UserWordStore.MAX_LEARNED)
-            val merged = (learned + lexiconProvider.suggestWords(prefix, MAX_CANDIDATES)).distinct()
-            userWords.prioritize(merged).take(MAX_CANDIDATES)
+            // M34：精确整词组与更长前缀组永不混排。个人次数只在各自组内置顶：
+            // 曾用 ru 选过“如果”，再次 ru 仍必须先出如/入/汝等，如果只能在精确组之后。
+            // 无精确前缀（zmy 简拼、纠错）时 exact 集为空，个人常用词仍可整体置顶。
+            val static = lexiconProvider.suggestWords(prefix, MAX_CANDIDATES)
+            val exactWords = lexiconProvider.exactSuggestionWords()
+            val learned = userWords.suggest(prefix, MAX_CANDIDATES)
+            val merged = (learned + static).distinct()
+            CandidateOrderer.arrange(merged, exactWords, userWords.usageCounts()).take(MAX_CANDIDATES)
         }
         candidateBar.setPreedit(
             when {
