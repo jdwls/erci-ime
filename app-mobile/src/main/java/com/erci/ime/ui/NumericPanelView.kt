@@ -89,6 +89,7 @@ class NumericPanelView(
                 T9SideItem(label = ".", desc = "."),
                 T9SideItem(label = "@", desc = "@"),
             ),
+            repeatOnHold = { it.glyph == Glyph.BACKSPACE },
         ) { item ->
             when {
                 item.glyph == Glyph.BACKSPACE -> onBackspace()

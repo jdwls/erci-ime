@@ -507,6 +507,7 @@ class InputController(
             return
         }
         val prefix = buffer.toString()
+        if (prefix.isEmpty()) lexiconProvider.clearCurrentSuggestions()
         candidates = if (prefix.isEmpty()) {
             emptyList()
         } else if (english) {
@@ -561,7 +562,8 @@ class InputController(
         if (secure || english || textTarget != null) return
         val p = buffer.toString()
         if (p.length in 1..48 && word.length in 1..16 && word.all { it == '\u3007' || it in '\u3400'..'\u9FFF' || it in '\uF900'..'\uFAFF' }) {
-            userWords.learn(p, word)
+            // M32：同时记实际输入串和词库中的真实拼音，使 w 能召回曾用 wo 选过的“我”。
+            userWords.learn(p, word, lexiconProvider.pinyinOfCurrentSuggestion(word))
         }
     }
 

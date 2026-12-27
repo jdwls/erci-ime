@@ -192,6 +192,10 @@ class KeyboardView(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
+    private companion object {
+        const val HOLD_REPEAT_MS = 70L
+    }
+
     private fun applyPalette(next: ThemePalette) {
         palette = next
         setBackgroundColor(Color.TRANSPARENT)
@@ -242,6 +246,68 @@ class KeyboardView(context: Context) : FrameLayout(context) {
             Haptics.tap(context)
             action()
         }
+    }
+
+    /**
+     * M32 删除键：轻点删一个，按住超过系统长按时长后先删一个，再按固定节拍连续删直到松手/取消/离开窗口。
+     * 长按后抬起不再补发一次普通点击；重复作用于拼音缓冲时先逐字清空，再连续删除宿主光标前正文。
+     */
+    private fun bindHoldBackspace(key: KeyView, action: () -> Unit) {
+        key.setOnClickListener { Haptics.tap(context); action() }
+        key.isHapticFeedbackEnabled = false
+        var holding = false
+        val repeat = object : Runnable {
+            override fun run() {
+                if (!holding || key.parent == null) return
+                action()
+                key.postDelayed(this, HOLD_REPEAT_MS)
+            }
+        }
+        val start = Runnable {
+            if (!key.isPressed) return@Runnable
+            holding = true
+            Haptics.longPress(context)
+            action()
+            key.postDelayed(repeat, HOLD_REPEAT_MS)
+        }
+        key.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.isPressed = true
+                    holding = false
+                    view.removeCallbacks(repeat)
+                    view.removeCallbacks(start)
+                    view.postDelayed(start, ViewConfiguration.getLongPressTimeout().toLong())
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(repeat)
+                    view.removeCallbacks(start)
+                    val wasHolding = holding
+                    holding = false
+                    view.isPressed = false
+                    if (!wasHolding) view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(repeat)
+                    view.removeCallbacks(start)
+                    holding = false
+                    view.isPressed = false
+                    true
+                }
+                else -> true
+            }
+        }
+        key.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                holding = false
+                v.removeCallbacks(repeat)
+                v.removeCallbacks(start)
+                v.isPressed = false
+            }
+        })
     }
 
     /**
@@ -386,7 +452,7 @@ class KeyboardView(context: Context) : FrameLayout(context) {
             addKey(row3, key, 1f)
         }
         val backspace = KeyView(context, style = KeyStyle.FUNCTION, glyph = Glyph.BACKSPACE, glyphSizeDp = 25, desc = context.getString(R.string.key_backspace))
-        click(backspace) { dispatchBackspace() }
+        bindHoldBackspace(backspace) { dispatchBackspace() }
         addKey(row3, backspace, 1.5f)
         keyColumn.addView(row3)
         addGapRow()
@@ -515,6 +581,7 @@ class KeyboardView(context: Context) : FrameLayout(context) {
                 T9SideItem(label = context.getString(R.string.t9_restart), desc = context.getString(R.string.t9_restart)),
                 T9SideItem(label = "0", desc = "0"),
             ),
+            repeatOnHold = { it.glyph == Glyph.BACKSPACE },
         ) { item ->
             when {
                 item.glyph == Glyph.BACKSPACE -> dispatchBackspace()

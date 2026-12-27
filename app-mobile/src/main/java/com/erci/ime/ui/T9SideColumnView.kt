@@ -29,6 +29,7 @@ data class T9SideItem(val label: String = "", val glyph: Glyph? = null, val desc
 class T9SideColumnView(
     context: Context,
     private val items: List<T9SideItem>,
+    private val repeatOnHold: (T9SideItem) -> Boolean = { false },
     private val onItem: (T9SideItem) -> Unit,
 ) : LinearLayout(context) {
     private var palette: ThemePalette = ThemeRepository.current(context)
@@ -51,6 +52,7 @@ class T9SideColumnView(
                     onItem(item)
                 }
             }
+            if (repeatOnHold(item)) bindHoldToDelete(cell, item)
             if (item.glyph != null) {
                 val icon = GlyphIconView(context, item.glyph, 24, palette.panelText)
                 cell.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
@@ -78,6 +80,68 @@ class T9SideColumnView(
             addView(cell)
         }
         applyPalette(palette)
+    }
+
+    /** M32：九键/数字键盘右列删除格的长按连续删除，语义与26键删除键一致。 */
+    private fun bindHoldToDelete(cell: FrameLayout, item: T9SideItem) {
+        cell.isHapticFeedbackEnabled = false
+        var holding = false
+        val repeat = object : Runnable {
+            override fun run() {
+                if (!holding || cell.parent == null) return
+                onItem(item)
+                cell.postDelayed(this, REPEAT_MS)
+            }
+        }
+        val start = Runnable {
+            if (!cell.isPressed) return@Runnable
+            holding = true
+            Haptics.longPress(context)
+            onItem(item)
+            cell.postDelayed(repeat, REPEAT_MS)
+        }
+        cell.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    view.isPressed = true
+                    holding = false
+                    view.removeCallbacks(repeat)
+                    view.removeCallbacks(start)
+                    view.postDelayed(start, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(repeat)
+                    view.removeCallbacks(start)
+                    val wasHolding = holding
+                    holding = false
+                    view.isPressed = false
+                    if (!wasHolding) view.performClick()
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(repeat)
+                    view.removeCallbacks(start)
+                    holding = false
+                    view.isPressed = false
+                    true
+                }
+                else -> true
+            }
+        }
+        cell.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                holding = false
+                v.removeCallbacks(repeat)
+                v.removeCallbacks(start)
+                v.isPressed = false
+            }
+        })
+    }
+
+    private companion object {
+        const val REPEAT_MS = 70L
     }
 
     private fun applyPalette(next: ThemePalette) {

@@ -47,6 +47,14 @@ class LexiconProvider(context: Context) {
         return seen.take(12).toList()
     }
 
+    /** 最近一次候选对应的词典真实拼音；仅主线程使用，不持久化输入内容。 */
+    @Volatile
+    private var candidatePinyin: Map<String, String> = emptyMap()
+
+    fun pinyinOfCurrentSuggestion(word: String): String? = candidatePinyin[word]
+
+    fun clearCurrentSuggestions() { candidatePinyin = emptyMap() }
+
     @Volatile
     private var state = State.IDLE
 
@@ -76,8 +84,12 @@ class LexiconProvider(context: Context) {
         if (prefix.isEmpty()) return emptyList()
         val current = lexicon ?: return emptyList()
         return try {
+            candidatePinyin = emptyMap()
             val exact = current.lookup(prefix, limit)
-            if (exact.isNotEmpty()) return exact.map { it.word }
+            if (exact.isNotEmpty()) {
+                candidatePinyin = exact.associate { it.word to it.pinyin }
+                return exact.map { it.word }
+            }
             // M19 错拼纠错：对长度 >=3 的拼音做一次相邻换位/漏键/错键（键盘邻键）纠正，
             // 找到真实词条就返回真实候选，不把猜测词上屏。纠错结果按原始前缀做小型 LRU 缓存。
             typoCache[prefix]?.let { cached -> if (cached.isNotEmpty()) return cached }
@@ -85,7 +97,9 @@ class LexiconProvider(context: Context) {
             if (typoCache.size >= 96) typoCache.remove(typoCache.keys.first())
             typoCache[prefix] = corrected
             if (corrected.isNotEmpty()) return corrected
-            suggester?.suggest(prefix, limit)?.map { it.word } ?: emptyList()
+            val associative = suggester?.suggest(prefix, limit).orEmpty()
+            candidatePinyin = associative.associate { it.word to it.pinyin }
+            return associative.map { it.word }
         } catch (e: Exception) {
             Log.w(TAG, "suggest failed (${e.javaClass.simpleName})")
             emptyList()
