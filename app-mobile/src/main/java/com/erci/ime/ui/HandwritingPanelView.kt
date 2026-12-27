@@ -84,6 +84,8 @@ class HandwritingPanelView(
         Thread(runnable, "erci-hw-keyboard").apply { isDaemon = true }
     }
     private var pending: List<String> = emptyList()
+    /** M31：识别成功的草稿已自动隐藏；续写单笔或撤回时用这份坐标恢复，不丢字。 */
+    private var recognizedDraft: List<HandwritingStroke> = emptyList()
     private var pendingStrokeCount = 0
     private var pendingShownAt = 0L
     private var recognizing = false
@@ -268,6 +270,7 @@ class HandwritingPanelView(
             val recentlySingle = pendingStrokeCount <= 1 &&
                 SystemClock.uptimeMillis() - pendingShownAt <= SINGLE_STROKE_CONTINUE_WINDOW_MS
             if (recentlySingle) {
+                restoreRecognizedDraft()
                 generation++
                 pending = emptyList()
                 pendingStrokeCount = 0
@@ -315,6 +318,9 @@ class HandwritingPanelView(
                     pending = result
                     pendingStrokeCount = snapshot.size
                     pendingShownAt = SystemClock.uptimeMillis()
+                    // M31：一识别成功就清掉可见笔迹，保留候选可供点选；续写/撤回需要时恢复隐藏草稿。
+                    recognizedDraft = snapshot
+                    canvas.clearInk()
                     publishCandidates(result)
                 }
             }
@@ -343,6 +349,10 @@ class HandwritingPanelView(
         pendingStrokeCount = 0
         pendingShownAt = 0L
         lastStatus = null
+        if (canvas.isEmpty() && recognizedDraft.isNotEmpty()) {
+            canvas.restoreStrokes(recognizedDraft)
+            recognizedDraft = emptyList()
+        }
         canvas.removeLastStroke()
         if (canvas.isEmpty()) {
             publishIdle()
@@ -365,8 +375,15 @@ class HandwritingPanelView(
         pending = emptyList()
         pendingStrokeCount = 0
         pendingShownAt = 0L
+        recognizedDraft = emptyList()
         canvas.clearInk()
         publishIdle()
+    }
+
+    private fun restoreRecognizedDraft() {
+        if (recognizedDraft.isEmpty() || !canvas.isEmpty()) return
+        canvas.restoreStrokes(recognizedDraft)
+        recognizedDraft = emptyList()
     }
 
     private fun publishStatus(text: String) {
@@ -582,6 +599,22 @@ private class HandwritingCanvasView(context: Context, private val fullScreen: Bo
         activePath = null
         strokes.clear()
         paths.clear()
+        invalidate()
+    }
+
+    /** M31：把已识别但自动清除的草稿恢复为可继续追加/撤回的真实笔迹。 */
+    fun restoreStrokes(snapshot: List<HandwritingStroke>) {
+        clearInk()
+        for (stroke in snapshot) {
+            val pts = stroke.points.toList()
+            strokes.add(HandwritingStroke(pts))
+            val path = Path()
+            if (pts.isNotEmpty()) {
+                path.moveTo(pts[0].x, pts[0].y)
+                for (i in 1 until pts.size) path.lineTo(pts[i].x, pts[i].y)
+            }
+            paths.add(path)
+        }
         invalidate()
     }
 

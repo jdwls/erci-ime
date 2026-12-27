@@ -49,6 +49,8 @@ class HomeHandwritingController(
         Thread(runnable, "erci-home-handwriting").apply { isDaemon = true }
     }
     private val strokes = ArrayList<HandwritingStroke>()
+    /** M31：已识别成功的笔画不再显示；单笔起笔若要续写，再从这里恢复成同一草稿。 */
+    private var recognizedDraft: List<HandwritingStroke> = emptyList()
     private var activeStroke: MutableList<InkPoint>? = null
     private var pending: List<String> = emptyList()
     private var pendingStrokeCount = 0
@@ -76,7 +78,8 @@ class HomeHandwritingController(
             val recentlyAfterSingleStroke = pendingStrokeCount <= 1 &&
                 SystemClock.uptimeMillis() - pendingShownAt <= SINGLE_STROKE_CONTINUE_WINDOW_MS
             if (recentlyAfterSingleStroke) {
-                // 一笔只是多笔字的起笔：不要按“1/一/丨”草率确认，保留笔画，等写下后续笔画再识别整字。
+                // 一笔只是多笔字的起笔：候选已显示但墨迹已清；续写时恢复未显示的草稿再追加这一笔。
+                restoreRecognizedDraft()
                 generation++
                 recognizing = false
                 pending = emptyList()
@@ -140,7 +143,10 @@ class HomeHandwritingController(
      * 由键盘把删除交给正常缓冲/宿主。候选栏右端 × 仍走 [cancelAll] 丢弃整份草稿。
      */
     fun undoLastDraftStroke(): Boolean {
-        if (released || activeStroke != null || strokes.isEmpty()) return false
+        if (released || activeStroke != null) return false
+        // 识别成功已自动清墨且候选仍在：恢复被隐藏的草稿，再退掉最后一笔。
+        if (strokes.isEmpty() && pending.isNotEmpty() && recognizedDraft.isNotEmpty()) restoreRecognizedDraft()
+        if (strokes.isEmpty()) return false
         mainHandler.removeCallbacks(recognizeRunnable)
         generation++
         recognizing = false
@@ -203,6 +209,11 @@ class HomeHandwritingController(
                     pending = result
                     pendingStrokeCount = snapshot.size
                     pendingShownAt = SystemClock.uptimeMillis()
+                    // M31：识别成功立即清掉可见笔迹，候选仍可点选；单笔续写窗口内恢复隐藏草稿。
+                    recognizedDraft = snapshot
+                    strokes.clear()
+                    activeStroke = null
+                    overlay.clearInk()
                     onCandidates(result) { label -> commitAndClear(label) }
                 }
             }
@@ -223,9 +234,18 @@ class HomeHandwritingController(
         pendingStrokeCount = 0
         pendingShownAt = 0L
         activeStroke = null
+        recognizedDraft = emptyList()
         strokes.clear()
         overlay.clearInk()
         onIdle()
+    }
+
+    /** 将上次识别成功但已隐藏的笔画重新放回草稿和墨迹层；调用发生在用户于续写窗口内落新笔前。 */
+    private fun restoreRecognizedDraft() {
+        if (recognizedDraft.isEmpty() || strokes.isNotEmpty()) return
+        for (stroke in recognizedDraft) strokes.add(HandwritingStroke(stroke.points.toList()))
+        overlay.restoreStrokes(recognizedDraft)
+        recognizedDraft = emptyList()
     }
 
     private companion object {
@@ -279,6 +299,21 @@ class HandwritingInkOverlayView(context: Context) : View(context) {
 
     fun finishStroke() {
         activePath = null
+        invalidate()
+    }
+
+    /** M31：恢复上次已识别但自动清除的草稿，供单笔续写或撤回后重识别。 */
+    fun restoreStrokes(strokes: List<HandwritingStroke>) {
+        paths.clear()
+        activePath = null
+        for (stroke in strokes) {
+            if (stroke.points.isEmpty()) continue
+            val path = Path().apply {
+                moveTo(stroke.points[0].x, stroke.points[0].y)
+                for (i in 1 until stroke.points.size) lineTo(stroke.points[i].x, stroke.points[i].y)
+            }
+            paths.add(path)
+        }
         invalidate()
     }
 

@@ -146,9 +146,11 @@ class KeyboardView(context: Context) : FrameLayout(context) {
     private var hybridDownX = 0f
     private var hybridDownY = 0f
     private val hybridPoints = ArrayList<InkPoint>()
+    // M31：普通点按常有 8–12dp 手指抖动；旧 10dp 太容易把字母点击截成手写。
+    // 18dp 仍是明确的滑动笔势，点按/滑错字母键不触发，真正在键盘上书写不受影响。
     private val hybridSlopPx: Float = maxOf(
-        ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
-        dpFloat(10f),
+        ViewConfiguration.get(context).scaledTouchSlop.toFloat() * 1.5f,
+        dpFloat(18f),
     )
 
     private val themeListener = ThemeRepository.Listener { next -> applyPalette(next) }

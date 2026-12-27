@@ -7,6 +7,7 @@ import android.util.Log
 import com.erci.engine.AssociativeSuggester
 import com.erci.engine.Entry
 import com.erci.engine.Lexicon
+import com.erci.engine.PinyinTypoCorrector
 
 /**
  * 词库提供者（M1）：从 assets/lexicon.bin 懒加载 Lexicon。
@@ -106,38 +107,32 @@ class LexiconProvider(context: Context) {
         }
     }
 
-    /** M19：错误拼音纠正。只尝试“漏键 / 相邻互换 / 错成邻键”三种常见输入失误，取首个有真实词条的结果。 */
+    /**
+     * M31：错误拼音纠正。在精确前缀无命中时才调用；按“模糊音 → 换位 → 邻键 → 漏键 → 多键”
+     * 分层探测词典。只采用首个有真实词条的代价层，并在同一层内按词频合并多个纠正结果，
+     * 不再被枚举顺序里碰巧先命中的泛泛短词抢占。候选始终来自真实词库，原输入仍由联想层保留。
+     */
     private fun correctTypo(prefix: String, limit: Int): List<String> {
-        if (prefix.length < 3 || prefix.length > 24) return emptyList()
         val current = lexicon ?: return emptyList()
-        val tried = HashSet<String>()
-        fun probe(candidate: String): List<String> {
-            if (candidate.length < 2 || !tried.add(candidate)) return emptyList()
-            return try { current.lookup(candidate, limit).map { it.word } } catch (_: Exception) { emptyList() }
-        }
-        // 1) 多按了一个键（删除一个字母）；2) 相邻两键顺序颠倒。
-        for (i in prefix.indices) {
-            val deleted = prefix.removeRange(i, i + 1)
-            val hit = probe(deleted)
-            if (hit.isNotEmpty()) return hit
-        }
-        for (i in 0 until prefix.length - 1) {
-            if (prefix[i] == prefix[i + 1]) continue
-            val swapped = prefix.substring(0, i) + prefix[i + 1] + prefix[i] + prefix.substring(i + 2)
-            val hit = probe(swapped)
-            if (hit.isNotEmpty()) return hit
-        }
-        // 3) 按错成 QWERTY 邻键（例如 z→x、n→m、i→o）；每个位置只取邻键，避免 26×N 次全量探测。
-        for (i in prefix.indices) {
-            val neighbors = KEY_NEIGHBORS[prefix[i]] ?: continue
-            for (ch in neighbors) {
-                if (ch == prefix[i]) continue
-                val replaced = prefix.substring(0, i) + ch + prefix.substring(i + 1)
-                val hit = probe(replaced)
-                if (hit.isNotEmpty()) return hit
+        var bestCost = Double.MAX_VALUE
+        val hits = LinkedHashMap<String, Entry>()
+        for (correction in PinyinTypoCorrector.corrections(prefix)) {
+            if (correction.cost > bestCost) break
+            val entries = try { current.lookup(correction.query, limit) } catch (_: Exception) { emptyList() }
+            if (entries.isEmpty()) continue
+            if (correction.cost < bestCost) {
+                bestCost = correction.cost
+                hits.clear()
+            }
+            for (entry in entries) {
+                val old = hits[entry.word]
+                if (old == null || entry.freq > old.freq) hits[entry.word] = entry
             }
         }
-        return emptyList()
+        if (hits.isEmpty()) return emptyList()
+        return hits.values.sortedWith(
+            compareByDescending<Entry> { it.freq }.thenBy { it.word }
+        ).map { it.word }.take(limit)
     }
 
     /** 幂等预加载；由服务在 onCreate/首次显示时调用，不阻塞调用线程。 */
@@ -209,14 +204,6 @@ class LexiconProvider(context: Context) {
         const val ENGLISH_ASSET_NAME = "english_lexicon.bin"
         const val MAX_CANDIDATES = 30
         private val typoCache = LinkedHashMap<String, List<String>>()
-        private val KEY_NEIGHBORS: Map<Char, String> = mapOf(
-            'q' to "wa", 'w' to "qeas", 'e' to "wrd", 'r' to "etf", 't' to "ryg", 'y' to "tuh",
-            'u' to "yij", 'i' to "uok", 'o' to "ipl", 'p' to "ol",
-            'a' to "qsz", 's' to "awdx", 'd' to "serfc", 'f' to "drtgv", 'g' to "ftyhb",
-            'h' to "gyujn", 'j' to "huki", 'k' to "joli", 'l' to "kop",
-            'z' to "asx", 'x' to "zsdc", 'c' to "xdfv", 'v' to "cfgb", 'b' to "vghn",
-            'n' to "bhjm", 'm' to "njk",
-        )
         private val CURATED = mapOf(
             "今天" to listOf("天气", "上午", "下午", "晚上", "是", "有", "会", "要"),
             "明天" to listOf("早上", "上午", "下午", "天气", "一起", "见", "再", "继续"),
