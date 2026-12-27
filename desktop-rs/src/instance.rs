@@ -18,6 +18,31 @@ extern "system" {
     fn CloseHandle(handle: *mut c_void) -> i32;
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+    fn ShowWindow(handle: *mut c_void, command: i32) -> i32;
+    fn SetForegroundWindow(handle: *mut c_void) -> i32;
+    fn PostMessageW(handle: *mut c_void, message: u32, wparam: usize, lparam: isize) -> i32;
+}
+
+/// Wake a hidden/minimized GUI window by its exact title, even when its UI loop is suspended.
+pub fn show_window_title(title:&str)->bool {
+    let wide:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
+    let hwnd=unsafe{FindWindowW(std::ptr::null(),wide.as_ptr())};
+    if hwnd.is_null(){return false;}
+    unsafe { ShowWindow(hwnd,9); SetForegroundWindow(hwnd); } // SW_RESTORE
+    true
+}
+
+/// Ask the actual hidden window to close normally; GUI only permits this after tray Quit flag.
+pub fn post_close_title(title:&str)->bool {
+    let wide:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
+    let hwnd=unsafe{FindWindowW(std::ptr::null(),wide.as_ptr())};
+    if hwnd.is_null(){return false;}
+    unsafe{PostMessageW(hwnd,0x0010,0,0)!=0} // WM_CLOSE
+}
+
 struct MutexHandle(*mut c_void);
 // Kernel object handle is process-owned and only closed in Drop on the owning main thread.
 unsafe impl Send for MutexHandle {}
@@ -64,7 +89,7 @@ pub fn try_acquire() -> Result<Option<PrimaryInstance>, String> {
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
                     let mut buf = [0u8; 32];
                     if let Ok(n) = stream.read(&mut buf) {
-                        if &buf[..n] == b"activate" { flag.store(true, Ordering::SeqCst); let _ = stream.write_all(b"ok\n"); }
+                        if &buf[..n] == b"activate" { flag.store(true, Ordering::SeqCst); let _ = stream.write_all(b"ok\n"); show_window_title("ErciLink · Rust"); }
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(15)),

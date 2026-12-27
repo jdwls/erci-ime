@@ -3,8 +3,56 @@ use crate::account::{validate, AccountLinkNode, Credentials, Event};
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, RichText, Vec2};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const WINDOW_TITLE: &str = "ErciLink · Rust";
+static TRAY_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+const TRAY_SHOW_ID: &str = "erci-rust-tray-show";
+const TRAY_QUIT_ID: &str = "erci-rust-tray-quit";
+
+struct TrayState {
+    _icon: TrayIcon,
+    _show: MenuItem,
+    _quit: MenuItem,
+}
+
+fn make_tray() -> Option<TrayState> {
+    let menu=Menu::new();
+    let show=MenuItem::with_id(TRAY_SHOW_ID,"打开 ErciLink 主窗口",true,None);
+    let quit=MenuItem::with_id(TRAY_QUIT_ID,"退出 ErciLink",true,None);
+    if menu.append(&show).is_err() || menu.append(&quit).is_err() { return None; }
+    // 32x32 自绘蓝色圆底白E图标；不依赖外部资源文件。
+    let mut rgba=vec![0u8;32*32*4];
+    for y in 0..32u32 { for x in 0..32u32 {
+        let dx=x as i32-16; let dy=y as i32-16; let i=((y*32+x)*4) as usize;
+        if dx*dx+dy*dy<=15*15 {
+            let white=(x>=9&&x<=21&&(y>=9&&y<=12||y>=14&&y<=17||y>=19&&y<=22))||(x>=9&&x<=12&&y>=9&&y<=22);
+            if white {rgba[i..i+4].copy_from_slice(&[255,255,255,255]);} else {rgba[i..i+4].copy_from_slice(&[10,116,232,255]);}
+        }
+    }}
+    let mut builder=TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("ErciLink Rust · 加密互联后台服务");
+    if let Ok(icon)=tray_icon::Icon::from_rgba(rgba,32,32){ builder=builder.with_icon(icon); }
+    let icon=builder.build().ok()?;
+    let show_id=show.id().clone(); let quit_id=quit.id().clone();
+    // 托盘事件可能发生在窗口隐藏/UI暂停时：原生回调直接恢复窗口或投递正常退出消息，不依赖egui轮询。
+    TrayIconEvent::set_event_handler(Some(Box::new(move |event| {
+        if matches!(event,TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}|TrayIconEvent::DoubleClick{button:MouseButton::Left,..}) {
+            #[cfg(windows)] { let _=crate::instance::show_window_title(WINDOW_TITLE); }
+        }
+    })));
+    MenuEvent::set_event_handler(Some(Box::new(move |event: MenuEvent| {
+        if event.id==show_id {
+            #[cfg(windows)] { let _=crate::instance::show_window_title(WINDOW_TITLE); }
+        } else if event.id==quit_id {
+            TRAY_EXIT_REQUESTED.store(true,Ordering::SeqCst);
+            #[cfg(windows)] { let _=crate::instance::post_close_title(WINDOW_TITLE); }
+        }
+    })));
+    Some(TrayState{_icon:icon,_show:show,_quit:quit})
+}
 
 pub fn run(activated: Arc<std::sync::atomic::AtomicBool>) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -34,6 +82,8 @@ struct PairingApp {
     activation: Arc<std::sync::atomic::AtomicBool>,
     download_dir: String,
     prefs_note: String,
+    tray: Option<TrayState>,
+    allow_exit: bool,
 }
 
 impl PairingApp {
@@ -46,11 +96,12 @@ impl PairingApp {
         let saved=crate::prefs::RustPrefs::load_default();
         let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
         let clipboard_auto=saved.clipboard_auto.unwrap_or(false);
+        let tray=make_tray();
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto,
-            last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new() }
+            last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -97,6 +148,16 @@ impl PairingApp {
 }
 
 impl PairingApp {
+    fn show_window(&self, ctx:&egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// 托盘回调在UI线程外执行；这里只消费它设置的退出请求，确保正常关窗/释放。
+    fn poll_tray(&mut self) {
+        if TRAY_EXIT_REQUESTED.swap(false,Ordering::SeqCst) { self.allow_exit=true; self.stop(); }
+    }
+
     fn persist_preferences(&mut self) {
         let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clipboard_auto)};
         self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存（不含账号、密码或剪贴板内容）".into(),Err(e)=>format!("本机设置保存失败：{e}")};
@@ -137,9 +198,14 @@ impl PairingApp {
 
 impl eframe::App for PairingApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_tray();
+        if ctx.input(|i| i.viewport().close_requested()) && self.tray.is_some() && !self.allow_exit {
+            // 点窗口X只隐藏到托盘，后台节点与剪贴板桥继续运行；真正退出由托盘菜单或Drop回收。
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         if self.activation.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.show_window(ctx);
             if let Ok(mut s)=self.status.lock(){*s="已唤起现有 Rust 实例；同一时间只运行一个桌面窗口".into();}
         }
         self.pump_system_clipboard();
