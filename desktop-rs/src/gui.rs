@@ -388,7 +388,7 @@ impl eframe::App for PairingApp {
             ui.add_space(14.0);
             egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
                 ui.label(RichText::new("Rust 迁移进度").size(14.0).strong().color(Color32::from_rgb(0, 102, 214)));
-                ui.label(RichText::new("● 当前Rust预览：账号密码自动配对、AES-256-GCM加密文字/系统剪贴板桥、加密文件传输/续传、单实例、托盘驻留与本机偏好\n○ 尚未对等：旧Kotlin v1协议互通、完整历史加密落盘、文件选择器、托盘菜单自动点击验收、安装器。旧Kotlin桌面端保留可用").size(12.5).color(Color32::from_rgb(65, 82, 108)));
+                ui.label(RichText::new("● 当前Rust预览：账号密码自动配对、AES-256-GCM加密文字/系统剪贴板桥、加密文件传输/续传、多文件选择与拖放、单实例、托盘驻留、本机偏好、设备名称、历史开关与入站≤2KB文字加密回放\n○ 尚未对等：旧Kotlin v1协议互通、已发送正文/超长/文件历史回放、实际桌面点击端到端留档、安装器。旧Kotlin桌面端保留可用").size(12.5).color(Color32::from_rgb(65, 82, 108)));
             });
             }); // ScrollArea
         });

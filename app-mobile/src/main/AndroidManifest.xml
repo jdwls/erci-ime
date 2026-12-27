@@ -42,12 +42,14 @@
         <activity
             android:name=".ui.link.AccountLinkActivity"
             android:exported="false"
+            android:process=":link"
             android:label="跨设备互联"
             android:theme="@style/ErciSettingsTheme" />
 
         <service
             android:name=".ui.link.AccountLinkService"
             android:exported="false"
+            android:process=":link"
             android:foregroundServiceType="dataSync" />
 
         <activity
