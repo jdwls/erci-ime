@@ -11,7 +11,7 @@ const MAX_ENTRIES:usize=200;
 const MAX_CIPHERTEXT:usize=1024*1024;
 
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq,Eq)]
-pub struct HistoryRecord { pub seq:u64, pub kind:String, pub summary:String }
+pub struct HistoryRecord { pub seq:u64, pub kind:String, pub summary:String, #[serde(default)] pub payload:Option<String> }
 
 pub fn seal_history(key:&[u8;32], records:&[HistoryRecord])->Result<Vec<u8>,String>{
     let plain=serde_json::to_vec(records).map_err(|e|e.to_string())?;
@@ -47,8 +47,8 @@ mod tests{
     fn event_history_is_encrypted_authenticated_and_recoverable_with_same_credentials(){
         let dir=std::env::temp_dir().join(format!("erci-rust-history-{}",std::process::id())); let _=fs::remove_dir_all(&dir); let path=dir.join("history.enc");
         let c=Credentials::new("family-account","Correct Horse Battery Staple"); let key=derive_key(&c.account,&c.password);
-        let records=vec![HistoryRecord{seq:1,kind:"paired".into(),summary:"已配对：Windows PC（windows）".into()},HistoryRecord{seq:2,kind:"file_received".into(),summary:"已接收 report.bin".into()}];
-        save_to(&path,&key,&records).unwrap(); let blob=fs::read(&path).unwrap(); assert_eq!(&blob[..8],MAGIC); assert!(!blob.windows(7).any(|w|w==b"report."),"加密文件不能出现事件明文");
+        let records=vec![HistoryRecord{seq:1,kind:"paired".into(),summary:"已配对：Windows PC（windows）".into(),payload:None},HistoryRecord{seq:2,kind:"clipboard".into(),summary:"已收到加密文字".into(),payload:Some("私密传入文字-仅内存解密后显示".into())}];
+        save_to(&path,&key,&records).unwrap(); let blob=fs::read(&path).unwrap(); assert_eq!(&blob[..8],MAGIC); assert!(!blob.windows(6).any(|w|w=="私密".as_bytes()),"加密历史文件不能出现正文或事件明文");
         assert_eq!(load_from(&path,&key).unwrap(),records);
         let wrong=derive_key(&c.account,"wrong password"); assert!(load_from(&path,&wrong).is_err(),"不同密码不能读出历史");
         let mut tampered=blob.clone(); let last=tampered.len()-1; tampered[last]^=1; assert!(open_history(&key,&tampered).is_err());

@@ -22,7 +22,7 @@ fn real_authenticated_event_pipeline_persists_only_encrypted_metadata_and_recove
         if text.is_empty(){let _=send_b.send(e);return;}
         if matches!(e,Event::Paired(_)){r.store(true,Ordering::SeqCst);}
         if r.load(Ordering::SeqCst) && !text.starts_with("正在传输") {
-            let mut records=h.lock().unwrap(); let seq=records.last().map(|x|x.seq).unwrap_or(0)+1; records.push(HistoryRecord{seq,kind:"event".into(),summary:text}); let _=save_to(&path_b,&key,&records);
+            let mut records=h.lock().unwrap(); let seq=records.last().map(|x|x.seq).unwrap_or(0)+1; records.push(HistoryRecord{seq,kind:"event".into(),summary:text,payload:None}); let _=save_to(&path_b,&key,&records);
         }
         let _=send_b.send(e);
     })).unwrap();

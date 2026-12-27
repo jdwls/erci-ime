@@ -135,10 +135,11 @@ impl PairingApp {
         let incoming_dir = if self.download_dir.trim().is_empty() { crate::prefs::default_download_dir() } else { std::path::PathBuf::from(self.download_dir.trim()) };
         let node = AccountLinkNode::new(creds, &host, "windows", crate::account::ACCOUNT_LINK_TCP_PORT, crate::account::ACCOUNT_LINK_UDP_PORT, None,
             Arc::new(move |event| {
+                let mut history_payload:Option<String>=None;
                 let text = match event {
                     Event::Listening { .. } => "正在同一局域网寻找同一账号的设备…".to_string(),
                     Event::Paired(p) => { history_ready_event.store(true,std::sync::atomic::Ordering::SeqCst); format!("已配对：{}（{}）", p.name, p.platform) },
-                    Event::Clipboard { from_id: _, text } => { if let Ok(mut r)=event_received.lock(){*r=text;} if let Ok(mut c)=event_clip.lock(){*c="已安全收到对方发送的文字（AES-256-GCM 认证通过）".into();} "已配对，对方发来加密文字".into() },
+                    Event::Clipboard { from_id: _, text } => { if text.len()<=2048 {history_payload=Some(text.clone());} if let Ok(mut r)=event_received.lock(){*r=text;} if let Ok(mut c)=event_clip.lock(){*c="已安全收到对方发送的文字（AES-256-GCM 认证通过）".into();} "已配对，对方发来加密文字".into() },
                     Event::ClipboardSent { peers } => { if let Ok(mut c)=event_clip.lock(){*c=format!("已加密发送给 {peers} 台在线设备");} "已配对，加密文字已发送".into() },
                     Event::FileOffer { from_id, transfer_id: _, name, size } => format!("文件传输请求：{name}（{}），来自 {}", human_bytes(size), if from_id.len()>8{&from_id[..8]}else{&from_id}),
                     Event::FileProgress { from_id: _, transfer_id: _, name, received, total } => format!("正在传输 {name}：{} / {}", human_bytes(received), human_bytes(total)),
@@ -153,7 +154,7 @@ impl PairingApp {
                 let kind=if text.starts_with("已配对："){"paired"}else if text.contains("加密文字")||text.contains("加密发送"){"clipboard"}else if text.contains("传输")||text.contains("文件"){"file"}else if text.contains("认证"){"auth"}else if text.contains("断开"){"disconnect"}else{"network"};
                 if let Ok(mut h)=event_history.lock() {
                     let seq=h.last().map(|r|r.seq).unwrap_or(0)+1;
-                    h.push(crate::history::HistoryRecord{seq,kind:kind.into(),summary:text.clone()}); if h.len()>200 { let n=h.len()-200; h.drain(..n); }
+                    h.push(crate::history::HistoryRecord{seq,kind:kind.into(),summary:text.clone(),payload:history_payload}); if h.len()>200 { let n=h.len()-200; h.drain(..n); }
                     if history_enabled_event.load(std::sync::atomic::Ordering::SeqCst) && history_ready_event.load(std::sync::atomic::Ordering::SeqCst) && !text.starts_with("正在传输") {
                         let _=crate::history::save_to(&crate::history::default_history_path(),&history_key,&h);
                     }
@@ -360,13 +361,23 @@ impl eframe::App for PairingApp {
                 if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(8.0);
                 let history=self.history.lock().map(|h|h.clone()).unwrap_or_default();
-                ui.label(RichText::new(format!("加密事件历史：{}（仅事件元数据，不含剪贴板明文；账号密码派生密钥）",self.history_note)).size(11.5).color(Color32::from_rgb(100,112,130)));
+                ui.label(RichText::new(format!("加密历史：{}（整份文件AES-256-GCM；摘要+最多2KB入站文字加密保存，不写日志）",self.history_note)).size(11.5).color(Color32::from_rgb(100,112,130)));
+                let mut recall:Option<String>=None;
                 egui::CollapsingHeader::new(format!("运行记录（{} 条，本机 AES-256-GCM 加密保存）",history.len())).default_open(false).show(ui,|ui|{
                     if history.is_empty(){ui.label(RichText::new("还没有运行记录").size(12.0).color(Color32::from_rgb(100,112,130)));}
                     egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).show(ui,|ui|{
-                        for r in history.iter(){ui.label(RichText::new(format!("{:03} [{}] {}",r.seq,r.kind,r.summary)).size(12.0).color(Color32::from_rgb(70,82,100)));}
+                        for r in history.iter(){
+                            ui.horizontal(|ui|{
+                                ui.label(RichText::new(format!("{:03} [{}] {}",r.seq,r.kind,r.summary)).size(12.0).color(Color32::from_rgb(70,82,100)));
+                                if r.payload.is_some() && ui.small_button("复制到剪贴板").clicked(){recall=r.payload.clone();}
+                            });
+                        }
                     });
                 });
+                if let Some(recalled)=recall {
+                    self.last_clipboard=recalled.clone();
+                    match self.clipboard.as_mut(){Some(c)=>match c.set_text(recalled){Ok(_)=>if let Ok(mut s)=self.clip_status.lock(){*s="已从加密历史恢复文字到本机剪贴板（已设基线，避免自动回传给对方）".into();},Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("历史文字写回系统剪贴板失败：{e}");}},None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，无法恢复历史文字".into();}}
+                }
             });
             ui.add_space(14.0);
             egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
