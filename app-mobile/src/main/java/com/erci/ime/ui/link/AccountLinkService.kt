@@ -4,7 +4,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -45,6 +50,12 @@ class AccountLinkService : Service() {
     /** PBKDF2 120k 在主线程会触发 ANR：后台单线程创建，代次保证最后一次启动请求获胜。 */
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "erci-account-link-service").apply { isDaemon = true } }
     private val generation = AtomicInteger(0)
+    private val main = Handler(Looper.getMainLooper())
+    private var clipboard: ClipboardManager? = null
+    private var clipboardListening = false
+    /** 加密回声抑制：仅保存最近写入/读到文本的SHA-256，不保存明文。 */
+    @Volatile private var lastClipboardDigest: String? = null
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { onClipboardChanged() }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
@@ -102,6 +113,7 @@ class AccountLinkService : Service() {
             if (outcome.isSuccess) runCatching { history = AccountLinkHistory(java.io.File(filesDir, "erci-link-history.bin").toPath(), created.historyKey()) }
                 .onFailure { history = null; status += " · 历史暂不可用：${it.javaClass.simpleName}" }
             updateNotification(status)
+            if (outcome.isSuccess) main.post { startClipboardListening() }
         }
         return START_NOT_STICKY
     }
@@ -113,7 +125,11 @@ class AccountLinkService : Service() {
             is AccountLinkEvent.AuthenticationFailed -> "认证未通过：请确认两端账号、密码完全一致"
             is AccountLinkEvent.Disconnected -> "对方已断开，继续自动寻找设备…"
             is AccountLinkEvent.Error -> "网络提示：${event.message}"
-            is AccountLinkEvent.Clipboard -> { lastReceived = event.text; "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；仅保存在本次服务内存中" }
+            is AccountLinkEvent.Clipboard -> {
+                lastReceived = event.text
+                writeSystemClipboard(event.text)
+                "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；已自动回放到剪贴板"
+            }
             is AccountLinkEvent.FileProgress -> "正在传输 ${event.name}：${event.received}/${event.total} 字节"
             is AccountLinkEvent.FileReceived -> "文件已接收并校验：${event.name}（${event.bytes} 字节）"
             is AccountLinkEvent.FileSent -> "文件已发送：${event.name}（${event.bytes} 字节）"
@@ -131,8 +147,53 @@ class AccountLinkService : Service() {
         updateNotification(status)
     }
 
+    private fun digest(text: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    private fun startClipboardListening() {
+        if (clipboardListening) return
+        val cm = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard = cm; cm.addPrimaryClipChangedListener(clipListener); clipboardListening = true
+    }
+
+    private fun stopClipboardListening() {
+        if (!clipboardListening) return
+        runCatching { clipboard?.removePrimaryClipChangedListener(clipListener) }
+        clipboardListening = false
+    }
+
+    /** 默认输入法的UID可读取后台剪贴板；只发送非敏感、单条纯文本，敏感标记内容丢弃。 */
+    private fun onClipboardChanged() {
+        val cm = clipboard ?: return
+        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
+        val desc = clip.description
+        val sensitive = desc.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+        if (sensitive) return
+        val text = runCatching { if (clip.itemCount == 1) clip.getItemAt(0).coerceToText(this).toString() else "" }.getOrNull().orEmpty()
+        if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 65536) return
+        val d = digest(text)
+        if (d == lastClipboardDigest) { lastClipboardDigest = null; return }
+        worker.execute {
+            val current = node ?: return@execute
+            if (current.peerCount == 0) return@execute
+            val sent = runCatching { current.sendClipboard(text) }
+            if (sent.getOrNull()?.let { it > 0 } == true) {
+                runCatching { history?.append(AccountLinkHistory.Record("OUT", "clipboard", "加密文字", text, 0, System.currentTimeMillis())) }
+                status = "已自动同步剪贴板文字到 ${sent.getOrNull()} 台在线设备"
+                updateNotification(status)
+            }
+        }
+    }
+
+    private fun writeSystemClipboard(text: String) {
+        if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > 65536) return
+        lastClipboardDigest = digest(text)
+        main.post { runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText("ErciLink", text)) } }
+    }
+
     private fun stopPairing() {
         generation.incrementAndGet()
+        stopClipboardListening()
         node?.stop(); node = null
         status = "已停止自动配对"
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -140,6 +201,7 @@ class AccountLinkService : Service() {
     }
 
     override fun onDestroy() {
+        stopClipboardListening()
         generation.incrementAndGet()
         node?.stop(); node = null
         worker.shutdownNow()
