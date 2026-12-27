@@ -32,6 +32,8 @@ struct PairingApp {
     last_clipboard: String,
     last_incoming: String,
     activation: Arc<std::sync::atomic::AtomicBool>,
+    download_dir: String,
+    prefs_note: String,
 }
 
 impl PairingApp {
@@ -41,11 +43,14 @@ impl PairingApp {
         visuals.panel_fill = Color32::from_rgb(244, 246, 251);
         visuals.window_fill = Color32::from_rgb(244, 246, 251);
         cc.egui_ctx.set_visuals(visuals);
+        let saved=crate::prefs::RustPrefs::load_default();
+        let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
+        let clipboard_auto=saved.clipboard_auto.unwrap_or(false);
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto: false,
-            last_clipboard: String::new(), last_incoming: String::new(), activation }
+            received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto,
+            last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new() }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -62,7 +67,7 @@ impl PairingApp {
         let event_received = self.received.clone();
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
         let creds = Credentials::new(&self.account, &self.password);
-        let incoming_dir = std::env::var("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("Downloads").join("ErciLink");
+        let incoming_dir = if self.download_dir.trim().is_empty() { crate::prefs::default_download_dir() } else { std::path::PathBuf::from(self.download_dir.trim()) };
         let node = AccountLinkNode::new(creds, &host, "windows", crate::account::ACCOUNT_LINK_TCP_PORT, crate::account::ACCOUNT_LINK_UDP_PORT, None,
             Arc::new(move |event| {
                 let text = match event {
@@ -92,6 +97,11 @@ impl PairingApp {
 }
 
 impl PairingApp {
+    fn persist_preferences(&mut self) {
+        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clipboard_auto)};
+        self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存（不含账号、密码或剪贴板内容）".into(),Err(e)=>format!("本机设置保存失败：{e}")};
+    }
+
     /// 双向系统剪贴板桥：自动模式才轮询；远端写入后同步基线，防回环。只同步纯文本。
     fn pump_system_clipboard(&mut self) {
         let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
@@ -181,6 +191,7 @@ impl eframe::App for PairingApp {
                 if auto_changed {
                     if let Some(cb)=self.clipboard.as_mut() { self.last_clipboard=cb.get_text().unwrap_or_default(); }
                     if let Ok(mut c)=self.clip_status.lock(){*c=if self.clipboard_auto {"自动同步已开启：已记录当前剪贴板为基线，之后的新文字才发送".into()}else{"自动同步已关闭，仍可手动发送".into()};}
+                    self.persist_preferences();
                 }
                 ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(Color32::from_rgb(8,117,108)));
                 if self.clipboard.is_none() { ui.label(RichText::new("当前环境无法打开系统剪贴板，将只保留窗口内文字发送/接收。").size(12.0).color(Color32::from_rgb(153,91,0))); }
@@ -202,8 +213,7 @@ impl eframe::App for PairingApp {
                 ui.separator();
                 ui.add_space(6.0);
                 ui.label(RichText::new("加密文件传输（1 MiB分块 / SHA-256校验）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
-                let dir=std::env::var("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("Downloads").join("ErciLink");
-                ui.label(RichText::new(format!("接收目录：{}（重名自动编号；断线保留已完成分块的隐藏临时文件，重发同一文件按已确认偏移续传，最终SHA-256校验）",dir.display())).size(11.5).color(Color32::from_rgb(100,112,130)));
+                ui.label(RichText::new(format!("接收目录：{}（重名自动编号；断线保留已完成分块的隐藏临时文件，重发同一文件按已确认偏移续传，最终SHA-256校验）",self.download_dir.trim())).size(11.5).color(Color32::from_rgb(100,112,130)));
                 ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，例如 C:\\Users\\你\\Documents\\报告.pdf").desired_width(f32::INFINITY));
                 if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
                     let path=std::path::Path::new(self.send_file.trim()).to_path_buf();
@@ -211,6 +221,15 @@ impl eframe::App for PairingApp {
                         match n.send_file(&path) { Ok((_,_,_))=>{}, Err(e)=>{if let Ok(mut s)=self.status.lock(){*s=format!("文件发送失败：{e}");}} }
                     }
                 }
+                ui.add_space(10.0); ui.separator(); ui.add_space(6.0);
+                ui.label(RichText::new("本机设置（不保存账号、密码或剪贴板内容）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
+                ui.label(RichText::new(format!("配置文件：{}",crate::prefs::default_path().display())).size(11.5).color(Color32::from_rgb(100,112,130)));
+                ui.horizontal(|ui|{
+                    ui.label("接收目录");
+                    ui.add(egui::TextEdit::singleline(&mut self.download_dir).desired_width(330.0));
+                    if ui.button("保存目录").clicked(){ self.persist_preferences(); if !self.running(){ if let Ok(mut c)=self.clip_status.lock(){*c="接收目录已保存，下次开始自动配对时生效".into();} } }
+                });
+                if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
             });
             ui.add_space(14.0);
             egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {

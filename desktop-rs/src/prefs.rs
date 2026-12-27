@@ -1,0 +1,49 @@
+//! Non-secret local GUI preferences. Never stores account names, passwords or clipboard contents.
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RustPrefs {
+    pub download_dir: Option<String>,
+    /// 仅保存用户明确勾选的状态；默认 false。用户可随时清除本机配置恢复默认。
+    pub clipboard_auto: Option<bool>,
+}
+impl RustPrefs {
+    pub fn load_default() -> Self { Self::load_from(&default_path()).unwrap_or_default() }
+    pub fn load_from(path: &Path) -> Option<Self> {
+        let text=fs::read_to_string(path).ok()?; serde_json::from_str(&text).ok()
+    }
+    pub fn save_default(&self) -> Result<(), String> { self.save_to(&default_path()) }
+    pub fn save_to(&self, path: &Path) -> Result<(), String> {
+        let parent=path.parent().ok_or_else(||"配置路径无父目录".to_string())?;
+        fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+        let tmp=path.with_extension("json.tmp");
+        let json=serde_json::to_string_pretty(self).map_err(|e|e.to_string())?;
+        fs::write(&tmp,json.as_bytes()).map_err(|e|e.to_string())?;
+        fs::rename(&tmp,path).map_err(|e|e.to_string())
+    }
+    pub fn effective_download_dir(&self)->PathBuf {
+        if let Some(s)=self.download_dir.as_ref().map(|s|s.trim()).filter(|s|!s.is_empty()) {return PathBuf::from(s);}
+        default_download_dir()
+    }
+}
+pub fn default_download_dir()->PathBuf {
+    std::env::var("USERPROFILE").or_else(|_|std::env::var("HOME")).map(PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("Downloads").join("ErciLink")
+}
+pub fn default_path()->PathBuf {
+    std::env::var("LOCALAPPDATA").or_else(|_|std::env::var("XDG_CONFIG_HOME")).map(PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("ErciLink").join("rust-settings.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prefs_round_trip_without_password_or_clipboard_fields() {
+        let dir=std::env::temp_dir().join(format!("erci-rust-prefs-{}",std::process::id())); let _=fs::remove_dir_all(&dir); fs::create_dir_all(&dir).unwrap();
+        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true)};
+        prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password"));
+        fs::remove_file(&path).unwrap(); fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -38,6 +38,8 @@ cmd /d /s /c 'call "PATH\TO\VC\Auxiliary\Build\vcvars64.bat" >nul && set RUSTUP_
 
 - **R5 单实例闲置/重复启动唤起**：Windows命名互斥量 `Local\ErciLinkRustDesktopSingleInstanceR6` 保证只运行一个 Rust GUI；第二进程连接本机回环控制端口47831发送 `activate`，已有实例的UI线程收到原子标志后发出 Visible+Focus 指令，第二进程30ms–2s内退出0。已实际启动两进程测试：第二进程335ms退出0，首进程存活响应，系统仅1个 `erci-link-desktop` 进程；自动测试覆盖“第二启动只通知、主实例被唤起、释放后可重新取得”。不隐藏到托盘，关窗即结束（托盘尚未实现）。
 
+- **R6 本机偏好**：`prefs.rs` 以原子临时文件+重命名将非敏感偏好保存到 `%LOCALAPPDATA%\ErciLink\rust-settings.json`（回退临时目录）；只含接收目录与用户明确勾选的自动同步状态，不保存账号/密码/剪贴板文字。GUI接收目录可编辑并点“保存目录”，下次开始配对生效；自动同步复选框更改即保存。旧配置损坏回退安全默认。自动测试覆盖写读一致与配置不含password字段。
+
 ## 尚未迁移（不声称对等）
 
 系统剪贴板GUI端到端验收、旧Kotlin v1剪贴板/消息/文件互操作、托盘常驻/单实例、完整设置、完整历史UI、Windows安装器。当前UI只提供真实的账号配对、Rust间AES-256-GCM加密文字与分块文件功能，不使用假开关。
