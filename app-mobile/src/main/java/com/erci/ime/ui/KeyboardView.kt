@@ -49,6 +49,8 @@ class KeyboardView(context: Context) : FrameLayout(context) {
         fun onT9Key(letters: String)
         fun onSpace()
         fun onBackspace()
+        /** 删除键按住上滑：清空光标前的全部内容；默认退回单删以兼容其它实现。 */
+        fun onDeleteAllBeforeCursor() { onBackspace() }
         fun onEnter()
         fun onModeSwitch(mode: Mode)
         fun onMoveCursor(delta: Int)
@@ -128,6 +130,9 @@ class KeyboardView(context: Context) : FrameLayout(context) {
     private var resizeOverlay: View? = null
     /** M19：26/9 键长按候选浮层（按主键定位，点击某变体才上屏）。 */
     private var keyPopupLayer: FrameLayout? = null
+    /** M39：字母长按弹卡的变体单元格，手指滑动时实时命中并高亮，抬起即选。 */
+    private var popupCells: List<Pair<TextView, String>> = emptyList()
+    private var popupHighlight = -1
     private val keyViews = ArrayList<KeyView>()
     private val letterKeys = ArrayList<Pair<KeyView, Char>>()
     private val letterHints = HashMap<Char, String>()
@@ -256,6 +261,8 @@ class KeyboardView(context: Context) : FrameLayout(context) {
         key.setOnClickListener { Haptics.tap(context); action() }
         key.isHapticFeedbackEnabled = false
         var holding = false
+        var slidUp = false
+        var downY = 0f
         val repeat = object : Runnable {
             override fun run() {
                 if (!holding || key.parent == null) return
@@ -275,9 +282,22 @@ class KeyboardView(context: Context) : FrameLayout(context) {
                 MotionEvent.ACTION_DOWN -> {
                     view.isPressed = true
                     holding = false
+                    slidUp = false
+                    downY = event.y
                     view.removeCallbacks(repeat)
                     view.removeCallbacks(start)
                     view.postDelayed(start, ViewConfiguration.getLongPressTimeout().toLong())
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    // 长按已进入连续删后，再明显向上滑：立即清空光标前所有内容，停止剩余重复删除。
+                    if (holding && !slidUp && downY - event.y > dp(28)) {
+                        slidUp = true
+                        holding = false
+                        view.removeCallbacks(repeat)
+                        Haptics.longPress(context)
+                        listener?.onDeleteAllBeforeCursor()
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -286,13 +306,15 @@ class KeyboardView(context: Context) : FrameLayout(context) {
                     val wasHolding = holding
                     holding = false
                     view.isPressed = false
-                    if (!wasHolding) view.performClick()
+                    if (!wasHolding && !slidUp) view.performClick()
+                    slidUp = false
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     view.removeCallbacks(repeat)
                     view.removeCallbacks(start)
                     holding = false
+                    slidUp = false
                     view.isPressed = false
                     true
                 }
@@ -315,31 +337,90 @@ class KeyboardView(context: Context) : FrameLayout(context) {
      * 使用标准 OnLongClick 并在返回 true 后吃掉 click，避免长按后再误上屏一个字母；
      * 数字/符号仍经 InputController.onSymbol 走现有缓冲落盘与安全域逻辑。
      */
+    private fun applyLetterPopupPick(ch: Char, hint: String, picked: String) {
+        when {
+            picked == hint -> listener?.onSymbol(hint)
+            english -> listener?.onEnglishKey(picked[0])
+            picked[0].isUpperCase() -> {
+                toggleLanguage()
+                listener?.onEnglishKey(picked[0])
+            }
+            else -> listener?.onLetter(ch)
+        }
+    }
+
     private fun bindLetter(key: KeyView, ch: Char, hint: String?) {
         click(key) { handleLetter(ch) }
-        if (hint != null) {
-            letterHints[ch] = hint
-            key.contentDescription = context.getString(R.string.key_letter_long_press, ch.toString(), hint)
-            key.setOnLongClickListener {
-                // M19：不直接把 hint 上屏，而是按参考图弹出“大写 / 数字或符号 / 小写”选择卡。
-                suppressHybridForLongPress()
-                Haptics.longPress(context)
-                showKeyPopup(key, listOf(ch.uppercaseChar().toString(), hint, ch.toString()), 1) { picked ->
-                    when {
-                        picked == hint -> listener?.onSymbol(hint)
-                        // 英文模式（含 Shift）及中文模式下选择大写：都按英文直输该字母。
-                        english -> listener?.onEnglishKey(picked[0])
-                        picked[0].isUpperCase() -> {
-                            // 中文组合期间选择大写 Q：切到英文直输，避免把大写悄悄降成小写 q。
-                            toggleLanguage()
-                            listener?.onEnglishKey(picked[0])
-                        }
-                        else -> listener?.onLetter(ch)
-                    }
+        if (hint == null) return
+        letterHints[ch] = hint
+        key.contentDescription = context.getString(R.string.key_letter_long_press, ch.toString(), hint)
+        // M39：长按出现“大写/角标/小写”后不抬手，继续滑动到目标格实时高亮，松开即选择。
+        key.isHapticFeedbackEnabled = false
+        var choicesOpen = false
+        val open = Runnable {
+            if (!key.isPressed) return@Runnable
+            choicesOpen = true
+            suppressHybridForLongPress()
+            Haptics.longPress(context)
+            showKeyPopup(key, listOf(ch.uppercaseChar().toString(), hint, ch.toString()), 1) { picked -> applyLetterPopupPick(ch, hint, picked) }
+        }
+        key.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.isPressed = true; choicesOpen = false; view.removeCallbacks(open)
+                    view.postDelayed(open, ViewConfiguration.getLongPressTimeout().toLong()); true
                 }
-                true
+                MotionEvent.ACTION_MOVE -> {
+                    if (choicesOpen) updatePopupDrag(event.rawX, event.rawY)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(open); view.isPressed = false
+                    if (choicesOpen) {
+                        choicesOpen = false
+                        val picked = popupValueAt(event.rawX, event.rawY)
+                        dismissKeyPopup()
+                        if (picked != null) { Haptics.tap(context); applyLetterPopupPick(ch, hint, picked) }
+                    } else {
+                        view.performClick()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(open); view.isPressed = false
+                    if (choicesOpen) { choicesOpen = false; dismissKeyPopup() }
+                    true
+                }
+                else -> true
             }
         }
+    }
+
+    private fun popupIndexAt(rawX: Float, rawY: Float): Int {
+        if (popupCells.isEmpty()) return -1
+        val loc = IntArray(2)
+        for ((index, pair) in popupCells.withIndex()) {
+            pair.first.getLocationInWindow(loc)
+            val cell = pair.first
+            if (rawX >= loc[0] - dp(2) && rawX <= loc[0] + cell.width + dp(2) &&
+                rawY >= loc[1] - dp(18) && rawY <= loc[1] + cell.height + dp(18)) return index
+        }
+        return -1
+    }
+
+    private fun popupValueAt(rawX: Float, rawY: Float): String? = popupIndexAt(rawX, rawY).let { if (it >= 0) popupCells[it].second else null }
+
+    private fun paintPopupCell(cell: TextView, selected: Boolean) {
+        cell.setTextColor(if (selected) palette.accentText else palette.panelText)
+        cell.background = if (selected) GradientDrawable().apply { cornerRadius = dpFloat(14f); setColor(palette.accent) } else null
+    }
+
+    private fun updatePopupDrag(rawX: Float, rawY: Float) {
+        val next = popupIndexAt(rawX, rawY)
+        if (next < 0 || next == popupHighlight) return
+        popupCells.getOrNull(popupHighlight)?.first?.let { paintPopupCell(it, false) }
+        popupHighlight = next
+        popupCells.getOrNull(next)?.first?.let { paintPopupCell(it, true); Haptics.tap(context) }
     }
 
     /**
@@ -965,16 +1046,15 @@ class KeyboardView(context: Context) : FrameLayout(context) {
             }
             elevation = dpFloat(12f)
         }
+        popupHighlight = highlight
+        val cells = ArrayList<Pair<TextView, String>>(variants.size)
         for ((index, value) in variants.withIndex()) {
-            val chosen = index == highlight
             val cell = TextView(context).apply {
                 text = value
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(if (chosen) palette.accentText else palette.panelText)
-                if (chosen) background = GradientDrawable().apply { cornerRadius = dpFloat(14f); setColor(palette.accent) }
                 isClickable = true
                 isFocusable = true
                 contentDescription = "选择 $value"
@@ -984,8 +1064,11 @@ class KeyboardView(context: Context) : FrameLayout(context) {
                     onPick(value)
                 }
             }
+            paintPopupCell(cell, index == highlight)
             card.addView(cell, LinearLayout.LayoutParams(dp(50), dp(54)).apply { if (index > 0) marginStart = dp(4) })
+            cells += cell to value
         }
+        popupCells = cells
         val anchorLoc = IntArray(2)
         val selfLoc = IntArray(2)
         anchor.getLocationInWindow(anchorLoc)
@@ -1007,6 +1090,8 @@ class KeyboardView(context: Context) : FrameLayout(context) {
     private fun dismissKeyPopup() {
         keyPopupLayer?.let { popup -> (popup.parent as? ViewGroup)?.removeView(popup) }
         keyPopupLayer = null
+        popupCells = emptyList()
+        popupHighlight = -1
     }
 
     /** M19：手写候选栏右侧 × 的统一落点；只清除当前手写草稿，不删除宿主已上屏正文。 */

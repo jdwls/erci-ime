@@ -230,7 +230,7 @@ class LexiconProvider(context: Context) {
         const val TAG = "ErciLexicon"
         const val ASSET_NAME = "lexicon.bin"
         const val ENGLISH_ASSET_NAME = "english_lexicon.bin"
-        const val MAX_CANDIDATES = 30
+        const val MAX_CANDIDATES = 128
         private val typoCache = LinkedHashMap<String, List<String>>()
         private val CURATED = mapOf(
             "今天" to listOf("天气", "上午", "下午", "晚上", "是", "有", "会", "要"),

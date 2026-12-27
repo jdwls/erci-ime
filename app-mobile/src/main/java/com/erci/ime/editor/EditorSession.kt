@@ -156,6 +156,26 @@ class EditorSession(
         return deleteBackwardOn(ic, n)
     }
 
+    /** 只读光标前最近文本，供删除后的联想锚点计算；不写日志、不复制持久化。 */
+    fun textBeforeCursor(maxChars: Int = 96): String {
+        val ic = connection() ?: return ""
+        return try { ic.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty() } catch (_: Throwable) { "" }
+    }
+
+    /** M39：删除光标前的全部内容（不删光标后），按码点计数避免拆分emoji；缓冲区满时仅返回失败，不静默少删。 */
+    fun deleteAllBeforeCursor(): EditorResult {
+        val ic = connection() ?: return noConnection("deleteAllBeforeCursor")
+        val before = try { ic.getTextBeforeCursor(100_000, 0)?.toString().orEmpty() } catch (_: Throwable) { "" }
+        if (before.isEmpty()) return EditorResult.Ok
+        val count = Character.codePointCount(before, 0, before.length)
+        return try {
+            if (ic.deleteSurroundingTextInCodePoints(count, 0)) EditorResult.Ok else deleteBackwardOn(ic, count)
+        } catch (e: Exception) {
+            logFailure("deleteAllBeforeCursor", e)
+            fail("deleteAllBeforeCursor", CODE_UNSUPPORTED, e)
+        }
+    }
+
     /** 按词删除（与 [deleteWordBackward] 等价，保留 ADR 的命名）。 */
     fun deleteWord(): EditorResult = deleteWordBackward()
 

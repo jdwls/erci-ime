@@ -27,6 +27,7 @@ class MemoryManagerActivity : Activity() {
     private val words by lazy { UserWordStore(this) }
     private lateinit var palette: ThemePalette
     private lateinit var list: LinearLayout
+    private var selectedTab = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,32 +80,45 @@ class MemoryManagerActivity : Activity() {
         })
         val records = vault.load().reversed()
         val learned = words.rankedWords(100)
-        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stats.addView(statCard(records.size.toString(), "加密记录"), LinearLayout.LayoutParams(0, dp(78), 1f).apply { marginEnd = dp(5) })
-        stats.addView(statCard(words.size().toString(), "已学词语"), LinearLayout.LayoutParams(0, dp(78), 1f).apply { marginStart = dp(5) })
-        list.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
-
-        section("已学高频词", "按实际选择次数从高到低排列" + if (words.size() > 100) " · 显示前100个" else "")
-        list.addView(card(buildLearned(learned), dp(0)))
-
-        section("加密保存的记录", "输入号码中的连续片段或备注关键词，可直接在键盘顶部召回完整内容")
-        if (records.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = getString(R.string.memory_empty); textSize = 14f; setTextColor(palette.panelSecondary)
-                setPadding(dp(18), dp(20), dp(18), dp(20)); setLineSpacing(dpF(3f), 1f)
-                background = surface(palette.panelCard, 18f, palette.panelCardStroke)
-            })
-        } else {
-            records.forEachIndexed { i, r -> list.addView(recordCard(r), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = if (i == 0) 0 else dp(10) }) }
+        // M39：按用户截图拆为“高频词”和“记忆库”两个独立界面，以分段胶囊切换。
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
+        for (i in 0..1) {
+            val active = selectedTab == i
+            tabs.addView(TextView(this).apply {
+                text = if (i == 0) "高频词  ${words.size()}" else "记忆库  ${records.size}"
+                textSize = 15f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; includeFontPadding = false
+                setTextColor(if (active) Color.WHITE else palette.panelSecondary)
+                background = GradientDrawable().apply { cornerRadius = dpF(19f); setColor(if (active) palette.primaryButtonBg else palette.panelCard); setStroke(dp(1), palette.panelCardStroke) }
+                setOnClickListener { selectedTab = i; render() }
+                contentDescription = if (i == 0) "高频词界面" else "记忆库界面"
+            }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (i == 1) marginStart = dp(8) })
         }
+        list.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(softButton(getString(R.string.memory_clear_words), palette.accentText, palette.pinnedBg) {
-            words.clear(); Toast.makeText(this, R.string.memory_done, Toast.LENGTH_SHORT).show(); render()
-        }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) })
-        actions.addView(softButton(getString(R.string.memory_clear_all), palette.voiceActionText, palette.voiceActionBg) { confirmClear() },
-            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) })
-        list.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+        if (selectedTab == 0) {
+            list.addView(statCard(words.size().toString(), "已学词语").apply { setPadding(dp(18), dp(16), dp(18), dp(16)) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+            section("已学高频词", "按实际选择次数从高到低排列" + if (words.size() > 100) " · 显示前100个" else "")
+            list.addView(card(buildLearned(learned), dp(0)))
+            list.addView(softButton(getString(R.string.memory_clear_words), palette.accentText, palette.pinnedBg) {
+                words.clear(); Toast.makeText(this, R.string.memory_done, Toast.LENGTH_SHORT).show(); render()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(24) })
+        } else {
+            list.addView(statCard(records.size.toString(), "加密记录").apply { setPadding(dp(18), dp(16), dp(18), dp(16)) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+            section("加密保存的记录", "输入号码中的连续片段或备注关键词，可直接在键盘顶部召回完整内容")
+            if (records.isEmpty()) {
+                list.addView(TextView(this).apply {
+                    text = getString(R.string.memory_empty); textSize = 14f; setTextColor(palette.panelSecondary)
+                    setPadding(dp(18), dp(20), dp(18), dp(20)); setLineSpacing(dpF(3f), 1f)
+                    background = surface(palette.panelCard, 18f, palette.panelCardStroke)
+                })
+            } else {
+                records.forEachIndexed { i, r -> list.addView(recordCard(r), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = if (i == 0) 0 else dp(10) }) }
+            }
+            list.addView(softButton(getString(R.string.memory_clear_all), palette.voiceActionText, palette.voiceActionBg) { confirmClear() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(24) })
+        }
     }
 
     private fun statCard(value: String, label: String): View = LinearLayout(this).apply {

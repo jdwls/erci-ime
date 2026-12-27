@@ -68,6 +68,20 @@ class UserWordStore(context: Context) {
         return candidates.sortedWith(compareByDescending<String> { counts[it] ?: 0 })
     }
 
+    /** 联想栏点选的续写词没有当前拼音别名，但同样计入个人词频与记忆页，候选出现时可置顶。 */
+    @Synchronized
+    fun learnAssociation(word: String) {
+        if (!validWord(word)) return
+        val counts = readCounts().toMutableMap()
+        counts[word] = ((counts[word] ?: 0) + 1).coerceAtMost(Int.MAX_VALUE - 1)
+        val kept = counts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(MAX_WORDS).map { it.key }.toSet()
+        val oldAliases = readAliases().filter { it.second in kept }
+        val editor = prefs.edit().clear().putBoolean(SCHEMA_KEY, true)
+        for ((w, n) in counts) if (w in kept) editor.putInt(COUNT_PREFIX + w, n)
+        for ((a, w) in oldAliases) editor.putBoolean(ALIAS_PREFIX + a + "\t" + w, true)
+        editor.apply()
+    }
+
     data class WordUsage(val word: String, val count: Int)
 
     /** M38 本地记忆页：按真实选择次数降序列出已学高频词，可显示次数但不暴露拼音输入隐私。 */

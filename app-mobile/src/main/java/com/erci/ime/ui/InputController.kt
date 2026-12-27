@@ -63,6 +63,23 @@ class InputController(
     private var voiceComposingActive = false
     private var voicePartialText = ""
 
+    init {
+        // 候选栏右端 ×：只清空本条组词/字母草稿，已上屏正文与设置不变。
+        candidateBar.onClearComposing = {
+            if (!secure && textTarget == null) {
+                if (buffer.isNotEmpty()) {
+                    setComposing("")
+                    composingActive = false
+                    clearBuffer()
+                } else {
+                    // 联想态右侧 ×：只收起联想候选，保留已上屏文字。
+                    candidateBar.setPreedit(null)
+                    candidateBar.setCandidates(emptyList()) { }
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------ 键盘回调
 
     override fun onLetter(letter: Char) {
@@ -145,8 +162,43 @@ class InputController(
             refreshCandidates()
         } else {
             val target = textTarget
-            if (target != null) target.deleteBackward() else editorSession.deleteBackward(1)
+            if (target != null) {
+                target.deleteBackward()
+            } else {
+                val result = editorSession.deleteBackward(1)
+                report(result)
+                if (result is EditorResult.Ok) refreshAssociationsAfterDeletion()
+            }
         }
+    }
+
+    /** M39：删除已上屏文字后，从光标前剩余文字找最长可识别锚点，联想随之前移而不是保留旧词。 */
+    private fun refreshAssociationsAfterDeletion() {
+        if (secure || english || buffer.isNotEmpty()) return
+        val tail = editorSession.textBeforeCursor(96).takeLastWhile(::isHan)
+        for (len in minOf(tail.length, 8) downTo 1) {
+            val anchor = tail.takeLast(len)
+            if (lexiconProvider.associate(anchor).isNotEmpty()) {
+                showAssociations(anchor)
+                return
+            }
+        }
+        candidateBar.setPreedit(null)
+        candidateBar.setCandidates(emptyList()) { }
+    }
+
+    private fun isHan(c: Char): Boolean = c == '\u3007' || c in '\u3400'..'\u9FFF' || c in '\uF900'..'\uFAFF'
+
+    override fun onDeleteAllBeforeCursor() {
+        lastT9Group = null
+        if (buffer.isNotEmpty()) {
+            setComposing("")
+            composingActive = false
+            clearBuffer()
+        }
+        report(editorSession.deleteAllBeforeCursor())
+        candidateBar.setPreedit(null)
+        candidateBar.setCandidates(emptyList()) { }
     }
 
     override fun onEnter() {
@@ -159,6 +211,9 @@ class InputController(
             commitText(if (english) englishCaseLike(buffer.toString()) else buffer.toString())
             clearBuffer()
         }
+        // M39：换行时一律收起候选联想，不把旧联想词留在新行输入位置。
+        candidateBar.setPreedit(null)
+        candidateBar.setCandidates(emptyList()) { }
         // M12：右下角蓝键从“搜索”改为“换行”，直接提交换行字符而不触发宿主的搜索/发送动作。
         editorSession.commit("\n")
     }
@@ -582,6 +637,8 @@ class InputController(
         }
         candidateBar.setPreedit(null)
         candidateBar.setCandidates(next) { word ->
+            // M39：联想续写也是主动选词，计入个人词频，记忆页可见并可参与后续置顶。
+            userWords.learnAssociation(word)
             commitText(word)
             clearBuffer()
             showAssociations(word)
@@ -651,7 +708,8 @@ class InputController(
 
     private companion object {
         const val TAG = "ErciIme"
-        const val MAX_CANDIDATES = 30
+        // M39：精确拼音同音字可能超过30个，提高总容量保证同音单字/整词组优先完整展示，再给前缀词余量。
+        const val MAX_CANDIDATES = 128
         const val T9_CYCLE_MS = 900L
         const val CODE_SELECTION_EMPTY = "E5003"
         const val CODE_CLIPBOARD = "E5004"

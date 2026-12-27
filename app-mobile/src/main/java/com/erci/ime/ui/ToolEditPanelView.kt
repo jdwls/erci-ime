@@ -143,6 +143,53 @@ class ToolEditPanelView(
                     persist()
                 }
             }
+            // M39：编辑态顶部工具可左右拖动排序；不拖动的普通点按仍是移除（保留红色−含义）。
+            isHapticFeedbackEnabled = false
+            var dragging = false
+            var downRaw = 0f
+            var currentIndex = -1
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downRaw = event.rawX
+                        dragging = false
+                        currentIndex = enabled.indexOf(action)
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (currentIndex < 0) return@setOnTouchListener true
+                        if (!dragging && kotlin.math.abs(event.rawX - downRaw) > dp(7)) {
+                            dragging = true
+                            Haptics.longPress(context)
+                            view.scaleX = 1.12f; view.scaleY = 1.12f; view.elevation = dp(8).toFloat(); view.alpha = 0.9f
+                        }
+                        if (dragging) {
+                            val loc = IntArray(2); activeHost.getLocationInWindow(loc)
+                            val target = ((event.rawX - loc[0]) / dp(38).toFloat()).toInt().coerceIn(0, enabled.lastIndex)
+                            if (target != currentIndex && action in enabled) {
+                                enabled.removeAt(currentIndex)
+                                enabled.add(target, action)
+                                activeHost.removeView(view)
+                                activeHost.addView(view, target, LinearLayout.LayoutParams(dp(38), dp(46)))
+                                currentIndex = target
+                                Haptics.tap(context)
+                            }
+                        }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        view.scaleX = 1f; view.scaleY = 1f; view.elevation = 0f; view.alpha = 1f
+                        if (dragging) {
+                            dragging = false
+                            persist()
+                        } else if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                            view.performClick()
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
         }
     }
 

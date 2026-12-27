@@ -36,6 +36,8 @@ class CandidateBar(context: Context) : FrameLayout(context) {
     var onQuickAction: ((QuickToolbarAction) -> Unit)? = null
     /** M19：手写状态下右侧 ×：丢弃本次手写草稿/候选，不动已上屏文字。 */
     var onHandwritingDismiss: (() -> Unit)? = null
+    /** M39：候选栏右端 × 点击清空正在组词/拼写的缓冲，不删除宿主已上屏正文。 */
+    var onClearComposing: (() -> Unit)? = null
     private lateinit var endCap: FrameLayout
     private var endCapGlyph: GlyphIconView? = null
     private var endCapClear: TextView? = null
@@ -94,21 +96,25 @@ class CandidateBar(context: Context) : FrameLayout(context) {
 
         // ---------------------------------------------------------- 输入态：预编辑 + 候选
         composingArea = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
         preeditView = TextView(context).apply {
-            // M37：输入串与联想候选在同一行、同一字号/字重/垂直中心，不再上小下大。
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            // M39：按用户截图恢复“上方小号灰色拼音、下方大号候选”，两排各自横向滑动。
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             letterSpacing = 0f
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), 0, dp(8), 0)
+            setPadding(dp(22), 0, dp(12), 0)
             includeFontPadding = false
-            maxLines = 1
-            maxWidth = dp(156)
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            isSingleLine = true
+            visibility = View.GONE
+        }
+        val preeditScroller = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = false
+            overScrollMode = OVER_SCROLL_NEVER
+            addView(preeditView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
             visibility = View.GONE
         }
         scroller = HorizontalScrollView(context).apply {
@@ -130,6 +136,8 @@ class CandidateBar(context: Context) : FrameLayout(context) {
                 Haptics.tap(context)
                 if (handwritingStatus != null || handwritingWords.isNotEmpty()) {
                     onHandwritingDismiss?.invoke()
+                } else if ((preedit != null && captureLabel == null) || lastWords.isNotEmpty()) {
+                    onClearComposing?.invoke()
                 } else {
                     scroller.smoothScrollTo(row.width, 0)
                 }
@@ -155,9 +163,9 @@ class CandidateBar(context: Context) : FrameLayout(context) {
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
         scroller.addView(row, frameRow)
-        composingArea.addView(preeditView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        composingArea.addView(preeditScroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18)))
         val bottomLine = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 marginEnd = dp(40)
             })
@@ -242,7 +250,7 @@ class CandidateBar(context: Context) : FrameLayout(context) {
                 minimumWidth = dp(48)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(36),
+                    dp(32),
                 ).apply { marginEnd = dp(4); gravity = Gravity.CENTER_VERTICAL }
                 val base: GradientDrawable = if (selected) {
                     GradientDrawable(
@@ -306,10 +314,13 @@ class CandidateBar(context: Context) : FrameLayout(context) {
         val handStatus = handwritingStatus
         val handWords = handwritingWords
         val hasHandwriting = handStatus != null || handWords.isNotEmpty()
-        endCapClear?.visibility = if (hasHandwriting) View.VISIBLE else View.GONE
-        endCapGlyph?.visibility = if (hasHandwriting) View.GONE else View.VISIBLE
+        val hasPreedit = preedit != null && captureLabel == null
+        // 用户补充：联想词右侧也应是 ×；点按收起联想，不删除已上屏的词。
+        val showClear = hasHandwriting || hasPreedit || lastWords.isNotEmpty()
+        endCapClear?.visibility = if (showClear) View.VISIBLE else View.GONE
+        endCapGlyph?.visibility = if (showClear) View.GONE else View.VISIBLE
         endCapClear?.setTextColor(palette.candidateSecondary)
-        endCap.contentDescription = if (hasHandwriting) "清除手写笔迹与候选" else context.getString(R.string.candidate_more)
+        endCap.contentDescription = if (hasHandwriting) "清除手写笔迹与候选" else if (hasPreedit) "清空当前输入" else context.getString(R.string.candidate_more)
         val hasNormalWords = lastWords.isNotEmpty()
         val composing = capture != null || preedit != null || hasNormalWords || hasHandwriting
         composingArea.visibility = if (composing) View.VISIBLE else View.GONE
@@ -324,12 +335,9 @@ class CandidateBar(context: Context) : FrameLayout(context) {
         }
         val showPreedit = hasHandwriting || capture != null || p != null
         preeditView.visibility = if (showPreedit) View.VISIBLE else View.GONE
+        (preeditView.parent as? View)?.visibility = if (showPreedit) View.VISIBLE else View.GONE
+        (preeditView.parent as? View)?.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (showPreedit) dp(18) else dp(0))
         preeditView.setTextColor(palette.candidateSecondary)
-        // M37：输入串占同一行左侧，隐藏时宽度为0；高度跟随候选栏，字号与候选完全一致。
-        preeditView.layoutParams = LinearLayout.LayoutParams(
-            if (showPreedit) ViewGroup.LayoutParams.WRAP_CONTENT else dp(0),
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
         if (handWords.isNotEmpty() || (!hasHandwriting && hasNormalWords)) {
             scroller.visibility = View.VISIBLE
         } else {
