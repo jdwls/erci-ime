@@ -10,8 +10,8 @@ pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ErciLink · Rust")
-            .with_inner_size(Vec2::new(580.0, 680.0))
-            .with_min_inner_size(Vec2::new(480.0, 600.0)),
+            .with_inner_size(Vec2::new(620.0, 900.0))
+            .with_min_inner_size(Vec2::new(500.0, 640.0)),
         ..Default::default()
     };
     eframe::run_native("ErciLink · Rust", options, Box::new(|cc| Ok(Box::new(PairingApp::new(cc)))))
@@ -24,6 +24,7 @@ struct PairingApp {
     status: Arc<Mutex<String>>,
     node: Option<AccountLinkNode>,
     send_text: String,
+    send_file: String,
     clip_status: Arc<Mutex<String>>,
     received: Arc<Mutex<String>>,
 }
@@ -37,7 +38,7 @@ impl PairingApp {
         cc.egui_ctx.set_visuals(visuals);
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
-            send_text: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
+            send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
             received: Arc::new(Mutex::new(String::new())) }
     }
     fn running(&self) -> bool { self.node.is_some() }
@@ -55,6 +56,7 @@ impl PairingApp {
         let event_received = self.received.clone();
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
         let creds = Credentials::new(&self.account, &self.password);
+        let incoming_dir = std::env::var("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("Downloads").join("ErciLink");
         let node = AccountLinkNode::new(creds, &host, "windows", crate::account::ACCOUNT_LINK_TCP_PORT, crate::account::ACCOUNT_LINK_UDP_PORT, None,
             Arc::new(move |event| {
                 let text = match event {
@@ -62,12 +64,17 @@ impl PairingApp {
                     Event::Paired(p) => format!("已配对：{}（{}）", p.name, p.platform),
                     Event::Clipboard { from_id: _, text } => { if let Ok(mut r)=event_received.lock(){*r=text;} if let Ok(mut c)=event_clip.lock(){*c="已安全收到对方发送的文字（AES-256-GCM 认证通过）".into();} "已配对，对方发来加密文字".into() },
                     Event::ClipboardSent { peers } => { if let Ok(mut c)=event_clip.lock(){*c=format!("已加密发送给 {peers} 台在线设备");} "已配对，加密文字已发送".into() },
+                    Event::FileOffer { from_id, transfer_id: _, name, size } => format!("文件传输请求：{name}（{}），来自 {}", human_bytes(size), if from_id.len()>8{&from_id[..8]}else{&from_id}),
+                    Event::FileProgress { from_id: _, transfer_id: _, name, received, total } => format!("正在传输 {name}：{} / {}", human_bytes(received), human_bytes(total)),
+                    Event::FileReceived { from_id: _, transfer_id: _, name, path, bytes } => format!("已接收 {name}（{}）并通过SHA-256校验，保存到 {path}", human_bytes(bytes)),
+                    Event::FileSent { transfer_id: _, name, bytes, peers } => format!("已发送 {name}（{}）给 {peers} 台设备", human_bytes(bytes)),
+                    Event::FileError { transfer_id: _, message } => format!("文件传输失败：{message}"),
                     Event::AuthenticationFailed(_) => "认证未通过：请确认两端账号、密码完全一致".into(),
                     Event::Disconnected(_) => "对方已断开，继续自动寻找设备…".into(),
                     Event::Error(msg) => format!("网络提示：{msg}"),
                 };
                 if let Ok(mut s) = event_status.lock() { *s = text; }
-            }));
+            })).map(|n| n.with_download_dir(incoming_dir.clone()));
         match node {
             Ok(n) => match n.start() {
                 Ok(()) => { self.node = Some(n); self.password.clear(); if let Ok(mut s)=status.lock(){*s="正在同一局域网寻找同一账号的设备…".into();} }
@@ -138,6 +145,19 @@ impl eframe::App for PairingApp {
                 if !incoming.is_empty() {
                     ui.label(RichText::new(format!("收到的文字：{incoming}")).size(13.0).color(Color32::from_rgb(20,32,51)));
                 }
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(6.0);
+                ui.label(RichText::new("加密文件传输（1 MiB分块 / SHA-256校验）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
+                let dir=std::env::var("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("Downloads").join("ErciLink");
+                ui.label(RichText::new(format!("接收目录：{}（重名自动编号；暂不支持断点续传）",dir.display())).size(11.5).color(Color32::from_rgb(100,112,130)));
+                ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，例如 C:\\Users\\你\\Documents\\报告.pdf").desired_width(f32::INFINITY));
+                if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
+                    let path=std::path::Path::new(self.send_file.trim()).to_path_buf();
+                    if let Some(n)=self.node.as_ref() {
+                        match n.send_file(&path) { Ok((_,_,_))=>{}, Err(e)=>{if let Ok(mut s)=self.status.lock(){*s=format!("文件发送失败：{e}");}} }
+                    }
+                }
             });
             ui.add_space(14.0);
             egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
@@ -158,4 +178,5 @@ fn install_cjk_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+fn human_bytes(n:u64)->String { if n>=1024*1024 {format!("{:.2} MiB",n as f64/1048576.0)} else if n>=1024 {format!("{:.1} KiB",n as f64/1024.0)} else {format!("{n} B")} }
 impl Drop for PairingApp { fn drop(&mut self) { self.stop(); } }

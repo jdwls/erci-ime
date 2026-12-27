@@ -10,7 +10,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair+encrypted-clipboard-text legacy-v1-files=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=not-yet os-clipboard-auto=not-yet legacy-v1=not-migrated");
         return;
     }
     if args.first().map(String::as_str) != Some("--account-pair") {
@@ -45,6 +45,11 @@ fn main() {
                 Event::Paired(p) => println!("PAIRED name={} platform={} id={}", p.name, p.platform, p.device_id),
                 Event::Clipboard { from_id, text } => println!("CLIPBOARD from={from_id} bytes={} text={}", text.len(), serde_json::to_string(&text).unwrap_or_default()),
                 Event::ClipboardSent { peers } => println!("CLIPBOARD_SENT peers={peers}"),
+                Event::FileOffer { from_id: _, transfer_id: _, name, size } => println!("FILE_OFFER name={name} bytes={size}"),
+                Event::FileProgress { from_id: _, transfer_id: _, name, received, total } => println!("FILE_PROGRESS name={name} received={received} total={total}"),
+                Event::FileReceived { from_id: _, transfer_id: _, name, path, bytes } => println!("FILE_RECEIVED name={name} bytes={bytes} path={path}"),
+                Event::FileSent { transfer_id: _, name, bytes, peers } => println!("FILE_SENT name={name} bytes={bytes} peers={peers}"),
+                Event::FileError { transfer_id: _, message } => println!("FILE_ERROR {message}"),
                 Event::AuthenticationFailed(h) => println!("AUTH_FAILED peer={h}"),
                 Event::Disconnected(id) => println!("DISCONNECTED id={id}"),
                 Event::Error(msg) => println!("ERROR {msg}"),

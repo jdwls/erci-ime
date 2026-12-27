@@ -1,4 +1,4 @@
-use erci_link_desktop::account::{derive_key, normalize_account, validate, AccountLinkNode, Credentials, Event, seal, open, MAX_CLIPBOARD_BYTES};
+use erci_link_desktop::account::{derive_key, normalize_account, validate, AccountLinkNode, Credentials, Event, seal, open};
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::sync::{mpsc, Arc, Mutex};
@@ -78,7 +78,7 @@ fn aes_gcm_rejects_tampering_wrong_key_and_wrong_context() {
     bytes[5]^=1;
     let altered=base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,&bytes);
     assert!(open("clipboard","device-a",&key,&nonce,&altered).is_err());
-    let huge=vec![b'x';MAX_CLIPBOARD_BYTES+1]; assert!(seal("clipboard","device-a",&key,&huge).is_err());
+    let huge=vec![b'x';2*1024*1024+1]; assert!(seal("clipboard","device-a",&key,&huge).is_err(),"应用层单条密文上限2MiB");
     let (n2,c2)=seal("clipboard","device-a",&key,text).unwrap(); assert_ne!(nonce,n2); assert_ne!(cipher,c2);
 }
 

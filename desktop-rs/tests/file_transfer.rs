@@ -1,0 +1,61 @@
+use erci_link_desktop::account::{safe_file_name, AccountLinkNode, Credentials, Event};
+use std::fs;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+fn free_tcp() -> u16 { TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port() }
+fn free_udp() -> u16 { UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port() }
+fn temp_case(name: &str) -> PathBuf { let p=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target-msvc").join("test-artifacts").join(format!("{name}-{}",std::process::id())); let _=fs::remove_dir_all(&p); fs::create_dir_all(&p).unwrap(); p }
+
+fn pair(sender_dir:&PathBuf, receiver_dir:&PathBuf)->(AccountLinkNode,AccountLinkNode,mpsc::Receiver<Event>,mpsc::Receiver<Event>) {
+    let (tcp_a,tcp_b,udp_a,udp_b)=(free_tcp(),free_tcp(),free_udp(),free_udp());
+    let (ta,ra)=mpsc::channel(); let (tb,rb)=mpsc::channel(); let sa=ta.clone(); let sb=tb.clone();
+    let a=AccountLinkNode::new(Credentials::new("file-test","Shared-Password-2026"),"Sender","windows",tcp_a,udp_a,
+        Some(vec![SocketAddr::from(([127,0,0,1],udp_b))]),Arc::new(move|e|{let _=sa.send(e);})).unwrap().with_download_dir(sender_dir.clone());
+    let b=AccountLinkNode::new(Credentials::new("file-test","Shared-Password-2026"),"Receiver","android",tcp_b,udp_b,
+        Some(vec![SocketAddr::from(([127,0,0,1],udp_a))]),Arc::new(move|e|{let _=sb.send(e);})).unwrap().with_download_dir(receiver_dir.clone());
+    a.start().unwrap(); b.start().unwrap();
+    let until=Instant::now()+Duration::from_secs(15); let mut count=0;
+    while Instant::now()<until && count<2 { for rx in [&ra,&rb] { while let Ok(e)=rx.try_recv() { if matches!(e,Event::Paired(_)){count+=1;} } } std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(count,2,"双方须先认证配对"); (a,b,ra,rb)
+}
+fn wait_received(rx:&mpsc::Receiver<Event>)->(PathBuf,Vec<(u64,u64)>){
+    let until=Instant::now()+Duration::from_secs(25); let mut progress=vec![];
+    while Instant::now()<until {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(Event::FileProgress{received,total,..})=>progress.push((received,total)),
+            Ok(Event::FileReceived{path,..})=>return (PathBuf::from(path),progress),
+            Ok(Event::FileError{message,..})=>panic!("接收错误：{message}"),
+            _=>{}
+        }
+    }
+    panic!("文件接收超时，进度={progress:?}");
+}
+
+#[test]
+fn multi_chunk_file_is_encrypted_transferred_and_digest_verified() {
+    let root=temp_case("multi"); let src=root.join("source"); let dst=root.join("downloads"); fs::create_dir_all(&src).unwrap(); fs::create_dir_all(&dst).unwrap();
+    let input=src.join("家庭照片.bin"); let mut bytes=vec![0u8;2*1024*1024+12345]; for (i,b) in bytes.iter_mut().enumerate(){*b=((i*31+i/251)%251) as u8;} bytes[0]=0; bytes[1048576]=255; fs::write(&input,&bytes).unwrap();
+    let (a,b,_ra,rb)=pair(&src,&dst);
+    let (_,sent,_)=a.send_file(&input).unwrap(); assert_eq!(sent,bytes.len() as u64);
+    let (path,progress)=wait_received(&rb); assert_eq!(fs::read(&path).unwrap(),bytes,"分块重组后逐字节一致"); assert_eq!(path.file_name().unwrap().to_string_lossy(),"家庭照片.bin");
+    assert_eq!(progress.last().copied(),Some((bytes.len() as u64,bytes.len() as u64))); assert!(progress.len()>=3,"至少应有3个进度事件");
+    assert!(fs::read_dir(&dst).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".erci-part"))); assert_eq!(fs::read_dir(&dst).unwrap().count(),1,"不残留临时文件");
+    // 同名再发：接收端保留前一份，新文件自动编号，不覆盖。
+    a.send_file(&input).unwrap(); let (second,_)=wait_received(&rb); assert_ne!(path,second); assert_eq!(fs::read(&second).unwrap(),bytes); assert_eq!(fs::read(&path).unwrap(),bytes);
+    a.stop(); b.stop();
+}
+
+#[test]
+fn safe_filename_rules_reject_traversal_and_control_characters() {
+    assert_eq!(safe_file_name("报告 final.pdf").as_deref(),Some("报告 final.pdf"));
+    for bad in ["../evil.txt","..\\evil.txt","a/b.txt","a\\b.txt","","..",".","nul\u{0000}.txt","C:evil.txt","line\nbreak"] { assert!(safe_file_name(bad).is_none(),"应拒绝：{bad:?}"); }
+    let root=temp_case("names"); let src=root.join("src"); let dst=root.join("dst"); fs::create_dir_all(&src).unwrap(); fs::create_dir_all(&dst).unwrap();
+    let input=src.join("hello world 你好.txt"); fs::write(&input,b"hello encrypted file").unwrap();
+    let (a,b,_ra,rb)=pair(&src,&dst); a.send_file(&input).unwrap(); let (path,_)=wait_received(&rb);
+    assert_eq!(path.parent().unwrap(),dst.as_path()); assert_eq!(fs::read(&path).unwrap(),b"hello encrypted file"); a.stop(); b.stop();
+    // 直接验证接收函数不可被路径穿越诱导：纯辅助规则在单元测试模块内；此处检查最终产物从未离开dst。
+    assert!(path.starts_with(&dst));
+}
