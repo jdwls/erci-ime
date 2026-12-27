@@ -10,7 +10,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-only legacy-v1=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair+encrypted-clipboard-text legacy-v1-files=not-migrated");
         return;
     }
     if args.first().map(String::as_str) != Some("--account-pair") {
@@ -43,6 +43,8 @@ fn main() {
             match event {
                 Event::Listening { tcp_port, udp_port, device_id } => println!("LISTENING tcp={tcp_port} udp={udp_port} device={device_id}"),
                 Event::Paired(p) => println!("PAIRED name={} platform={} id={}", p.name, p.platform, p.device_id),
+                Event::Clipboard { from_id, text } => println!("CLIPBOARD from={from_id} bytes={} text={}", text.len(), serde_json::to_string(&text).unwrap_or_default()),
+                Event::ClipboardSent { peers } => println!("CLIPBOARD_SENT peers={peers}"),
                 Event::AuthenticationFailed(h) => println!("AUTH_FAILED peer={h}"),
                 Event::Disconnected(id) => println!("DISCONNECTED id={id}"),
                 Event::Error(msg) => println!("ERROR {msg}"),

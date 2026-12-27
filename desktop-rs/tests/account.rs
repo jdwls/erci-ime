@@ -1,4 +1,4 @@
-use erci_link_desktop::account::{derive_key, normalize_account, validate, AccountLinkNode, Credentials, Event};
+use erci_link_desktop::account::{derive_key, normalize_account, validate, AccountLinkNode, Credentials, Event, seal, open, MAX_CLIPBOARD_BYTES};
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::sync::{mpsc, Arc, Mutex};
@@ -63,6 +63,60 @@ fn same_account_wrong_password_is_rejected() {
     }
     a.stop(); b.stop();
     assert!(failed); assert!(!paired, "错误密码绝不产生 Paired");
+}
+
+#[test]
+fn aes_gcm_rejects_tampering_wrong_key_and_wrong_context() {
+    let key=derive_key("alice","Strong-Password-2026"); let wrong=derive_key("alice","Wrong-Password-2026");
+    let text="家庭群：今晚七点吃饭 🍲\n第二行 \"quoted\"".as_bytes();
+    let (nonce,cipher)=seal("clipboard","device-a",&key,text).unwrap();
+    assert_eq!(open("clipboard","device-a",&key,&nonce,&cipher).unwrap(),text);
+    assert!(open("clipboard","device-b",&key,&nonce,&cipher).is_err(),"AAD绑定发送者");
+    assert!(open("file","device-a",&key,&nonce,&cipher).is_err(),"AAD绑定消息类别");
+    assert!(open("clipboard","device-a",&wrong,&nonce,&cipher).is_err());
+    let mut bytes=base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,cipher.as_bytes()).unwrap();
+    bytes[5]^=1;
+    let altered=base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,&bytes);
+    assert!(open("clipboard","device-a",&key,&nonce,&altered).is_err());
+    let huge=vec![b'x';MAX_CLIPBOARD_BYTES+1]; assert!(seal("clipboard","device-a",&key,&huge).is_err());
+    let (n2,c2)=seal("clipboard","device-a",&key,text).unwrap(); assert_ne!(nonce,n2); assert_ne!(cipher,c2);
+}
+
+#[test]
+fn paired_nodes_exchange_encrypted_clipboard_bidirectionally_without_loopback() {
+    let (tcp_a, tcp_b, udp_a, udp_b)=(free_tcp(),free_tcp(),free_udp(),free_udp());
+    let (tx_a,rx_a)=mpsc::channel::<Event>(); let (tx_b,rx_b)=mpsc::channel::<Event>();
+    let sa=tx_a.clone(); let sb=tx_b.clone();
+    let a=AccountLinkNode::new(Credentials::new("alice","Strong-Password-2026"),"Desktop","windows",tcp_a,udp_a,
+        Some(vec![SocketAddr::from(([127,0,0,1],udp_b))]),Arc::new(move|e|{let _=sa.send(e);})).unwrap();
+    let b=AccountLinkNode::new(Credentials::new("alice","Strong-Password-2026"),"Phone","android",tcp_b,udp_b,
+        Some(vec![SocketAddr::from(([127,0,0,1],udp_a))]),Arc::new(move|e|{let _=sb.send(e);})).unwrap();
+    a.start().unwrap(); b.start().unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(15);
+    let (mut pa,mut pb)=(false,false);
+    while std::time::Instant::now()<deadline && (!pa||!pb) {
+        if let Ok(Event::Paired(_))=rx_a.try_recv(){pa=true} if let Ok(Event::Paired(_))=rx_b.try_recv(){pb=true}
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(pa&&pb,"必须先完成认证配对");
+    let msg="来自桌面的加密剪贴板：你好，Rust 👋\n不受回环影响".trim();
+    assert_eq!(a.send_clipboard(msg).unwrap(),1);
+    let mut got=None;
+    while std::time::Instant::now()<deadline && got.is_none() {
+        if let Ok(Event::Clipboard{from_id,text})=rx_b.try_recv(){assert_eq!(from_id,a.device_id());got=Some(text);}
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(got.as_deref(),Some(msg));
+    assert!(rx_a.try_recv().map(|e|match e{Event::Clipboard{..}=>false,_=>true}).unwrap_or(true),"发送端不应被回写成接收");
+    let reply="来自Android的回复：收到 ✅";
+    assert_eq!(b.send_clipboard(reply).unwrap(),1);
+    let mut back=None;
+    while std::time::Instant::now()<deadline && back.is_none() {
+        if let Ok(Event::Clipboard{from_id,text})=rx_a.try_recv(){assert_eq!(from_id,b.device_id());back=Some(text);}
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(back.as_deref(),Some(reply));
+    a.stop(); b.stop();
 }
 
 #[test]

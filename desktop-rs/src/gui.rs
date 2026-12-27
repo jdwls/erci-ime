@@ -23,6 +23,9 @@ struct PairingApp {
     error: Option<String>,
     status: Arc<Mutex<String>>,
     node: Option<AccountLinkNode>,
+    send_text: String,
+    clip_status: Arc<Mutex<String>>,
+    received: Arc<Mutex<String>>,
 }
 
 impl PairingApp {
@@ -33,7 +36,9 @@ impl PairingApp {
         visuals.window_fill = Color32::from_rgb(244, 246, 251);
         cc.egui_ctx.set_visuals(visuals);
         Self { account: String::new(), password: String::new(), error: None,
-            status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None }
+            status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
+            send_text: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
+            received: Arc::new(Mutex::new(String::new())) }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -46,6 +51,8 @@ impl PairingApp {
         self.stop();
         let status = self.status.clone();
         let event_status = status.clone();
+        let event_clip = self.clip_status.clone();
+        let event_received = self.received.clone();
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
         let creds = Credentials::new(&self.account, &self.password);
         let node = AccountLinkNode::new(creds, &host, "windows", crate::account::ACCOUNT_LINK_TCP_PORT, crate::account::ACCOUNT_LINK_UDP_PORT, None,
@@ -53,6 +60,8 @@ impl PairingApp {
                 let text = match event {
                     Event::Listening { .. } => "正在同一局域网寻找同一账号的设备…".to_string(),
                     Event::Paired(p) => format!("已配对：{}（{}）", p.name, p.platform),
+                    Event::Clipboard { from_id: _, text } => { if let Ok(mut r)=event_received.lock(){*r=text;} if let Ok(mut c)=event_clip.lock(){*c="已安全收到对方发送的文字（AES-256-GCM 认证通过）".into();} "已配对，对方发来加密文字".into() },
+                    Event::ClipboardSent { peers } => { if let Ok(mut c)=event_clip.lock(){*c=format!("已加密发送给 {peers} 台在线设备");} "已配对，加密文字已发送".into() },
                     Event::AuthenticationFailed(_) => "认证未通过：请确认两端账号、密码完全一致".into(),
                     Event::Disconnected(_) => "对方已断开，继续自动寻找设备…".into(),
                     Event::Error(msg) => format!("网络提示：{msg}"),
@@ -110,6 +119,25 @@ impl eframe::App for PairingApp {
                 ui.label(RichText::new(status).size(15.0).color(color));
                 ui.add_space(8.0);
                 ui.label(RichText::new("安全：密码仅用于本机 PBKDF2-HMAC-SHA256 派生，不上传、不写盘、不写日志；服务端与客户端双向校验 HMAC 成功才视为已配对。").size(12.0).color(Color32::from_rgb(100, 112, 130)));
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.label(RichText::new("加密文字同步（AES-256-GCM）").size(15.0).strong().color(Color32::from_rgb(20, 32, 51)));
+                ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(Color32::from_rgb(8,117,108)));
+                let can_send=self.node.as_ref().map(|n|n.peer_count()>0).unwrap_or(false);
+                ui.add_enabled(can_send, egui::TextEdit::multiline(&mut self.send_text).hint_text("先与另一台 Rust 端配对，再输入要加密发送的文字").desired_rows(2).desired_width(f32::INFINITY));
+                if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文字").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
+                    if let Some(n)=self.node.as_ref() {
+                        match n.send_clipboard(&self.send_text) {
+                            Ok(_)=>{ if let Ok(mut r)=self.received.lock(){r.clear();} self.send_text.clear(); }
+                            Err(e)=>{ if let Ok(mut c)=self.clip_status.lock(){*c=format!("发送失败：{e}");} }
+                        }
+                    }
+                }
+                let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
+                if !incoming.is_empty() {
+                    ui.label(RichText::new(format!("收到的文字：{incoming}")).size(13.0).color(Color32::from_rgb(20,32,51)));
+                }
             });
             ui.add_space(14.0);
             egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
