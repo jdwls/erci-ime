@@ -27,6 +27,10 @@ struct PairingApp {
     send_file: String,
     clip_status: Arc<Mutex<String>>,
     received: Arc<Mutex<String>>,
+    clipboard: Option<arboard::Clipboard>,
+    clipboard_auto: bool,
+    last_clipboard: String,
+    last_incoming: String,
 }
 
 impl PairingApp {
@@ -39,7 +43,8 @@ impl PairingApp {
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())) }
+            received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto: false,
+            last_clipboard: String::new(), last_incoming: String::new() }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -85,8 +90,43 @@ impl PairingApp {
     }
 }
 
+impl PairingApp {
+    /// 双向系统剪贴板桥：自动模式才轮询；远端写入后同步基线，防回环。只同步纯文本。
+    fn pump_system_clipboard(&mut self) {
+        let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
+        if !incoming.is_empty() && incoming!=self.last_incoming {
+            self.last_incoming=incoming.clone();
+            if self.clipboard_auto {
+                match self.clipboard.as_mut() {
+                    Some(cb) => match cb.set_text(incoming.clone()) {
+                        Ok(())=>{self.last_clipboard=incoming.clone();if let Ok(mut s)=self.clip_status.lock(){*s="已自动写入本机系统剪贴板（远端加密文字）".into();}}
+                        Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("写入系统剪贴板失败：{e}");},
+                    },
+                    None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，仅显示收到的文字".into();},
+                }
+            }
+        }
+        if !self.clipboard_auto { return; }
+        let Some(node)=self.node.as_ref() else {return};
+        let Some(cb)=self.clipboard.as_mut() else {return};
+        match cb.get_text() {
+            Ok(text) if !text.is_empty() && text.len()<=64*1024 && text!=self.last_clipboard => {
+                self.last_clipboard=text.clone();
+                // 忽略由本窗刚写入的远端内容（即使系统做了换行规范化）。
+                if text.replace("\r\n","\n")==self.last_incoming {return;}
+                match node.send_clipboard(&text) {
+                    Ok(_)=>if let Ok(mut s)=self.clip_status.lock(){*s="检测到本机剪贴板新文字，已加密发送".into();},
+                    Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("自动发送失败：{e}");},
+                }
+            }
+            _=>{}
+        }
+    }
+}
+
 impl eframe::App for PairingApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pump_system_clipboard();
         ctx.request_repaint_after(Duration::from_millis(300));
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
@@ -130,13 +170,20 @@ impl eframe::App for PairingApp {
                 ui.separator();
                 ui.add_space(8.0);
                 ui.label(RichText::new("加密文字同步（AES-256-GCM）").size(15.0).strong().color(Color32::from_rgb(20, 32, 51)));
+                let mut auto_changed=false;
+                if ui.add_enabled(self.clipboard.is_some() && self.running(), egui::Checkbox::new(&mut self.clipboard_auto, "自动同步系统剪贴板（只同步纯文本，默认关闭；复制密码前请先关闭）")).changed() { auto_changed=true; }
+                if auto_changed {
+                    if let Some(cb)=self.clipboard.as_mut() { self.last_clipboard=cb.get_text().unwrap_or_default(); }
+                    if let Ok(mut c)=self.clip_status.lock(){*c=if self.clipboard_auto {"自动同步已开启：已记录当前剪贴板为基线，之后的新文字才发送".into()}else{"自动同步已关闭，仍可手动发送".into()};}
+                }
                 ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(Color32::from_rgb(8,117,108)));
+                if self.clipboard.is_none() { ui.label(RichText::new("当前环境无法打开系统剪贴板，将只保留窗口内文字发送/接收。").size(12.0).color(Color32::from_rgb(153,91,0))); }
                 let can_send=self.node.as_ref().map(|n|n.peer_count()>0).unwrap_or(false);
                 ui.add_enabled(can_send, egui::TextEdit::multiline(&mut self.send_text).hint_text("先与另一台 Rust 端配对，再输入要加密发送的文字").desired_rows(2).desired_width(f32::INFINITY));
                 if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文字").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
                     if let Some(n)=self.node.as_ref() {
                         match n.send_clipboard(&self.send_text) {
-                            Ok(_)=>{ if let Ok(mut r)=self.received.lock(){r.clear();} self.send_text.clear(); }
+                            Ok(_)=>{ self.send_text.clear(); }
                             Err(e)=>{ if let Ok(mut c)=self.clip_status.lock(){*c=format!("发送失败：{e}");} }
                         }
                     }

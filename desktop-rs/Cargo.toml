@@ -19,3 +19,4 @@ pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
 rand = "0.8.5"
 base64 = "0.22.1"
 aes-gcm = "0.10.3"
+arboard = { version = "3.6.1", default-features = false }

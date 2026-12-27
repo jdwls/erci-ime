@@ -1026,6 +1026,7 @@ name = "erci-link-desktop"
 version = "0.1.43"
 dependencies = [
  "aes-gcm",
+ "arboard",
  "base64",
  "eframe",
  "hmac",
