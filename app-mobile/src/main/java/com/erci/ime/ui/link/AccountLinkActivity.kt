@@ -132,7 +132,8 @@ class AccountLinkActivity : Activity() {
     private fun tick() {
         val service = binder
         if (service != null) {
-            status.text = service.statusText()
+            val received = service.lastReceived()
+            status.text = service.statusText() + if (received.isNotEmpty()) "\n最近收到：" + received else ""
             action.text = if (service.isActive()) "停止自动配对" else "开始自动配对"
             if (!service.isActive()) { handler.removeCallbacks(poll); if (bound) { unbindService(connection); bound = false } }
         }

@@ -20,9 +20,12 @@ class AccountLinkService : Service() {
         fun statusText(): String = status
         fun isActive(): Boolean = node != null
         fun stopPairing() = this@AccountLinkService.stopPairing()
+        fun sendClipboard(text: String): Result<Int> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }
+        fun lastReceived(): String = lastReceived
     }
 
     @Volatile private var status = "尚未开启"
+    @Volatile private var lastReceived = ""
     private var node: AccountLinkNode? = null
     private val binder = LocalBinder()
 
@@ -67,6 +70,7 @@ class AccountLinkService : Service() {
             is AccountLinkEvent.AuthenticationFailed -> "认证未通过：请确认两端账号、密码完全一致"
             is AccountLinkEvent.Disconnected -> "对方已断开，继续自动寻找设备…"
             is AccountLinkEvent.Error -> "网络提示：${event.message}"
+            is AccountLinkEvent.Clipboard -> { lastReceived = event.text; "收到加密文字（${event.text.length} 字符），仅保存在本次服务内存中" }
         }
         updateNotification(status)
     }

@@ -22,12 +22,16 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 const val ACCOUNT_LINK_VERSION = 1
+private const val MAX_CLIPBOARD_BYTES = 64 * 1024
+private const val MAX_E2E_ENVELOPE_BYTES = 2 * 1024 * 1024
 const val ACCOUNT_LINK_TCP_PORT = 47833
 const val ACCOUNT_LINK_UDP_PORT = 48101
 private const val TAG_PREFIX = "ERCALINK_ACCOUNT|1|"
@@ -68,7 +72,11 @@ sealed interface AccountLinkEvent {
     data class AuthenticationFailed(val peerAddress: String) : AccountLinkEvent
     data class Disconnected(val peerId: String) : AccountLinkEvent
     data class Error(val message: String) : AccountLinkEvent
+    data class Clipboard(val fromId: String, val text: String) : AccountLinkEvent
 }
+
+@Serializable private data class E2eEnvelope(val v: Int = ACCOUNT_LINK_VERSION, val kind: String, val from: String, val nonce: String, val cipher: String)
+@Serializable private data class ClipboardPayload(val type: String, val text: String)
 
 @Serializable private data class HelloWire(
     val v: Int = ACCOUNT_LINK_VERSION,
@@ -274,13 +282,53 @@ class AccountLinkNode(
                 try {
                     val line = reader.readLine()
                     if (line == null) break
-                    if (line.length > 4096) break
+                    if (line.length > MAX_E2E_ENVELOPE_BYTES + 256 * 1024 || line.length > MAX_E2E_ENVELOPE_BYTES) break
+                    val env = runCatching { json.decodeFromString<E2eEnvelope>(line) }.getOrNull() ?: continue
+                    if (env.v != ACCOUNT_LINK_VERSION || env.from != peer.deviceId || env.kind != "clipboard") continue
+                    val bytes = openE2e(env.kind, env.from, master, env.nonce, env.cipher) ?: continue
+                    if (bytes.size > MAX_CLIPBOARD_BYTES) continue
+                    val payload = runCatching { json.decodeFromString<ClipboardPayload>(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
+                    if (payload.type == "clipboard") onEvent(AccountLinkEvent.Clipboard(env.from, payload.text))
                 } catch (_: SocketTimeoutException) { /* keep-alive wait */ }
             }
         } catch (_: Exception) { }
         if (connections.remove(peer.deviceId, socket)) onEvent(AccountLinkEvent.Disconnected(peer.deviceId))
         runCatching { socket.close() }
     }
+
+    /** 向全部已认证在线设备加密发送剪贴板文字；与Rust账号通道AES-256-GCM线格式一致，上限64KiB UTF-8。 */
+    fun sendClipboard(text: String): Int {
+        require(running.get()) { "自动配对未开启" }
+        val raw = text.toByteArray(Charsets.UTF_8)
+        require(raw.isNotEmpty()) { "剪贴板文字为空" }
+        require(raw.size <= MAX_CLIPBOARD_BYTES) { "文字超过64KiB限制" }
+        val plain = json.encodeToString(ClipboardPayload(type = "clipboard", text = text)).toByteArray(Charsets.UTF_8)
+        val nonce = randomBytes(12)
+        val aad = "erci-link-e2e-v1|clipboard|$deviceId".toByteArray(Charsets.UTF_8)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(master, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal(plain)
+        val envelope = json.encodeToString(E2eEnvelope(kind = "clipboard", from = deviceId, nonce = b64(nonce), cipher = b64(encrypted))) + "\n"
+        var sent = 0
+        for ((_, socket) in connections) {
+            synchronized(socket) {
+                runCatching { socket.getOutputStream().write(envelope.toByteArray(Charsets.UTF_8)); socket.getOutputStream().flush(); sent++ }
+            }
+        }
+        return sent
+    }
+
+    private fun openE2e(kind: String, from: String, key: ByteArray, nonceB64: String, cipherB64: String): ByteArray? = runCatching {
+        val nonce = Base64.getUrlDecoder().decode(nonceB64)
+        require(nonce.size == 12)
+        val data = Base64.getUrlDecoder().decode(cipherB64)
+        require(data.size <= MAX_E2E_ENVELOPE_BYTES + 16)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD("erci-link-e2e-v1|$kind|$from".toByteArray(Charsets.UTF_8))
+        cipher.doFinal(data)
+    }.getOrNull()
 
     private fun reject(writer: BufferedWriter, code: String) {
         onEvent(AccountLinkEvent.AuthenticationFailed("remote"))
