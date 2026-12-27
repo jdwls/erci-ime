@@ -191,6 +191,23 @@ impl AccountLinkNode {
     pub fn peer_count(&self) -> usize { self.peers.lock().map(|m| m.len()).unwrap_or(0) }
     pub fn device_id(&self) -> &str { &self.device_id }
 
+    /// 显式拨号到指定主机端口（真实局域网广播不可达时的兜底/诊断入口）。
+    /// 仍执行完整双向HMAC挑战与账号密码校验，不跳过证书证明；失败通过 Event::AuthenticationFailed 报告。
+    pub fn dial_manual(&self, host: &str, port: u16) -> Result<(), String> {
+        if !self.running.load(Ordering::SeqCst) { return Err("自动配对未开启".into()); }
+        // 手动连接是长时间保活的会话，必须后台拨号；返回成功仅表示已提交连接任务，结果由 Paired/AuthenticationFailed/Error 事件报告。
+        let host=host.to_string(); let account=self.account.clone(); let key=self.key; let device_id=self.device_id.clone();
+        let name=self.name.clone(); let platform=self.platform.clone(); let running=self.running.clone(); let peers=self.peers.clone();
+        let writers=self.writers.clone(); let download_dir=self.download_dir.clone(); let file_acks=self.file_acks.clone(); let event=self.on_event.clone();
+        std::thread::Builder::new().name("erci-account-manual-dial".into()).spawn(move|| {
+            let reporter=event.clone();
+            if let Err(e)=connect_client(&host,port,&account,&key,&device_id,&name,&platform,&running,&peers,&writers,download_dir,file_acks,&event) {
+                if !e.contains("auth") && !e.contains("proof") && !e.contains("accept") { reporter(Event::Error(format!("手动连接未成功：{e}"))); }
+            }
+        }).map_err(|e|format!("无法启动手动连接线程：{e}"))?;
+        Ok(())
+    }
+
     pub fn start(&self) -> Result<(), String> {
         if self.running.swap(true, Ordering::SeqCst) { return Err("自动配对已在运行".into()); }
         let listener = match TcpListener::bind(("0.0.0.0", self.tcp_port)) {
@@ -376,13 +393,13 @@ fn connect_client(host:&str,port:u16,account:&str,key:&[u8;32],me:&str,name:&str
     let client_nonce=nonce();
     send_json(&mut stream,&Hello{v:ACCOUNT_LINK_VERSION,role:"client".into(),device_id:me.into(),name:name.into(),platform:platform.into(),account:account.into(),nonce:client_nonce.clone()})?;
     let mut challenge_line=String::new(); reader.read_line(&mut challenge_line).map_err(|e|e.to_string())?;
-    let challenge:Challenge=serde_json::from_str(&challenge_line).map_err(|_|{(event)(Event::AuthenticationFailed(host.into()));"auth".to_string()})?;
-    if challenge.v!=ACCOUNT_LINK_VERSION { return Err("version".into()); }
+    let challenge:Challenge=serde_json::from_str(&challenge_line).map_err(|_|{(event)(Event::AuthenticationFailed(host.into()));"challenge_format_or_rejected".to_string()})?;
+    if challenge.v!=ACCOUNT_LINK_VERSION { (event)(Event::AuthenticationFailed(host.into())); return Err("challenge_version".into()); }
     send_json(&mut stream,&ProofWire{account:account.into(),proof:proof(key,"client",account,&client_nonce,&challenge.nonce,me,&challenge.device_id)})?;
     let mut accept_line=String::new(); reader.read_line(&mut accept_line).map_err(|e|e.to_string())?;
-    let accept:AcceptWire=serde_json::from_str(&accept_line).map_err(|_|{(event)(Event::AuthenticationFailed(host.into()));"auth".to_string()})?;
+    let accept:AcceptWire=serde_json::from_str(&accept_line).map_err(|_|{(event)(Event::AuthenticationFailed(host.into()));"accept_format_or_client_proof_rejected".to_string()})?;
     let expected=proof(key,"server",account,&client_nonce,&challenge.nonce,me,&challenge.device_id);
-    if !constant_time(accept.proof.as_bytes(),expected.as_bytes()) { (event)(Event::AuthenticationFailed(host.into())); return Err("auth".into()); }
+    if !constant_time(accept.proof.as_bytes(),expected.as_bytes()) { (event)(Event::AuthenticationFailed(host.into())); return Err("server_proof_mismatch".into()); }
     let peer=Peer{device_id:challenge.device_id,name:challenge.name.chars().take(64).collect(),platform:challenge.platform.chars().take(24).collect(),host:host.into(),paired_at_ms:now_ms()};
     hold(peer,reader,stream,me,key,running,peers,writers,download_dir,file_acks,event);
     Ok(())

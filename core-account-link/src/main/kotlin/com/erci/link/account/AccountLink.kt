@@ -232,7 +232,11 @@ class AccountLinkNode(
             writer.write(json.encodeToString(AcceptWire(proof = proof(master, "server", account, hello.nonce, serverNonce, hello.deviceId, deviceId))) + "\n"); writer.flush()
             val peer = AccountPeer(hello.deviceId, hello.name.take(64), hello.platform.take(24), socket.inetAddress.hostAddress ?: "LAN", System.currentTimeMillis())
             holdConnection(peer, socket, reader)
-        } catch (_: Exception) { runCatching { socket.close() } }
+        } catch (t: Throwable) {
+            runCatching { socket.close() }
+            // 仅上报异常类名，便于区分真实认证失败与Android运行时缺类/序列化异常；不记录密文、nonce或凭据。
+            if (running.get()) onEvent(AccountLinkEvent.Error("握手处理异常：${t.javaClass.simpleName}"))
+        }
     }
 
     private fun connectClient(host: String, port: Int) {
