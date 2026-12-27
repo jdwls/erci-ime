@@ -13,6 +13,8 @@ import com.erci.link.account.AccountCredentials
 import com.erci.link.account.AccountLinkEvent
 import com.erci.link.account.AccountLinkNode
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Android 端按需前台服务：只有用户点“开始自动配对”才联网/监听，不进入输入法首帧。 */
 class AccountLinkService : Service() {
@@ -26,8 +28,11 @@ class AccountLinkService : Service() {
 
     @Volatile private var status = "尚未开启"
     @Volatile private var lastReceived = ""
-    private var node: AccountLinkNode? = null
+    @Volatile private var node: AccountLinkNode? = null
     private val binder = LocalBinder()
+    /** PBKDF2 120k 在主线程会触发 ANR：后台单线程创建，代次保证最后一次启动请求获胜。 */
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "erci-account-link-service").apply { isDaemon = true } }
+    private val generation = AtomicInteger(0)
 
     override fun onBind(intent: Intent?): IBinder = binder
 
@@ -45,21 +50,26 @@ class AccountLinkService : Service() {
             stopPairing()
             return START_NOT_STICKY
         }
-        node?.stop()
-        val name = listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ").take(48)
-        val created = AccountLinkNode(
-            AccountCredentials(account, password),
-            localName = name.ifBlank { "Android" },
-            platform = "android",
-            onEvent = ::onNodeEvent,
-        )
-        val result = created.start()
-        status = result.fold(
-            onSuccess = { "正在同一局域网寻找同一账号的设备…" },
-            onFailure = { "启动失败：${it.message ?: "端口被占用或网络不可用"}" },
-        )
-        node = if (result.isSuccess) created else null.also { created.stop() }
+        val gen = generation.incrementAndGet()
+        status = "正在启动加密连接…"
         updateNotification(status)
+        worker.execute {
+            if (gen != generation.get()) return@execute
+            node?.stop(); node = null
+            val name = listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ").take(48)
+            val created = AccountLinkNode(AccountCredentials(account, password), localName = name.ifBlank { "Android" }, platform = "android", onEvent = ::onNodeEvent)
+            if (gen != generation.get()) { created.stop(); return@execute }
+            val outcome = try {
+                created.start().fold({ Result.success(Unit) }, { Result.failure(IllegalStateException(it.message ?: "端口被占用或网络不可用")) })
+            } catch (t: Throwable) { Result.failure(t) }
+            if (gen != generation.get()) { created.stop(); return@execute }
+            status = outcome.fold(
+                onSuccess = { "正在同一局域网寻找同一账号的设备…" },
+                onFailure = { "启动失败：${it.message ?: "端口被占用或网络不可用"}" },
+            )
+            node = if (outcome.isSuccess) created else null.also { created.stop() }
+            updateNotification(status)
+        }
         return START_NOT_STICKY
     }
 
@@ -76,6 +86,7 @@ class AccountLinkService : Service() {
     }
 
     private fun stopPairing() {
+        generation.incrementAndGet()
         node?.stop(); node = null
         status = "已停止自动配对"
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -83,7 +94,9 @@ class AccountLinkService : Service() {
     }
 
     override fun onDestroy() {
+        generation.incrementAndGet()
         node?.stop(); node = null
+        worker.shutdownNow()
         super.onDestroy()
     }
 

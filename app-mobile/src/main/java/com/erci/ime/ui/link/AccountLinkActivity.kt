@@ -35,14 +35,17 @@ class AccountLinkActivity : Activity() {
     private lateinit var error: TextView
     private var binder: AccountLinkService.LocalBinder? = null
     private var bound = false
+    private var binding = false
     private val handler = Handler(Looper.getMainLooper())
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             binder = service as? AccountLinkService.LocalBinder
-            bound = true
+            bound = binder != null
+            binding = false
             tick()
+            if (!bound) handler.removeCallbacks(poll) else { handler.removeCallbacks(poll); handler.postDelayed(poll, 450) }
         }
-        override fun onServiceDisconnected(name: ComponentName?) { binder = null; bound = false }
+        override fun onServiceDisconnected(name: ComponentName?) { binder = null; bound = false; binding = false }
     }
     private val poll = object : Runnable {
         override fun run() {
@@ -118,12 +121,26 @@ class AccountLinkActivity : Activity() {
             status = TextView(this@AccountLinkActivity).apply { text = "尚未开启。开启后仅在前台配对服务运行时使用本机局域网与网络权限。"; textSize = 15f; setTextColor(palette.panelText); setPadding(0, dp(8), 0, dp(4)); setLineSpacing(dpF(3f), 1f) }
             addView(status)
             addView(TextView(this@AccountLinkActivity).apply {
-                text = "安全说明：密码只保留在内存中用于本机 PBKDF2 派生，不上传、不写入设置或日志；账号与密码错误均不会建立配对。请使用仅本互联使用的密码，长度至少8位。当前阶段完成的是认证配对与在线状态，剪贴板和文件传输尚未接入此账号通道。"
+                text = "安全说明：密码只保留在内存中用于本机 PBKDF2 派生，不上传、不写入设置或日志；账号与密码错误均不会建立配对。请使用仅本互联使用的密码，长度至少8位。当前阶段支持认证配对、在线状态及AES-256-GCM加密文字；文件传输和历史记录尚未接入此账号通道。"
                 textSize = 12.5f; setTextColor(palette.panelSecondary); setPadding(0, dp(12), 0, 0); setLineSpacing(dpF(3f), 1f)
             })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 重新进入或由通知打开时也附着到已运行前台服务，避免错误显示“尚未开启”。
+        if (!bound && !binding) {
+            binding = bindService(Intent(this, AccountLinkService::class.java), connection, Context.BIND_AUTO_CREATE)
+            handler.removeCallbacks(poll); handler.postDelayed(poll, 250)
+        }
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(poll)
+        super.onStop()
     }
 
     private fun toggle() {
@@ -151,7 +168,7 @@ class AccountLinkActivity : Activity() {
             val received = service.lastReceived()
             status.text = service.statusText() + if (received.isNotEmpty()) "\n最近收到：" + received else ""
             action.text = if (service.isActive()) "停止自动配对" else "开始自动配对"
-            if (!service.isActive()) { handler.removeCallbacks(poll); if (bound) { unbindService(connection); bound = false } }
+            // 启动中的历史显示先保留轮询；服务处于空闲时才停止节拍（不强制解绑，避免 onStart 反复绑定）。
         }
     }
 
