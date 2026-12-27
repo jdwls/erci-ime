@@ -57,6 +57,15 @@ class AccountLinkService : Service() {
             }
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SEND_FILE) {
+            val path = intent.getStringExtra(EXTRA_FILE_PATH).orEmpty()
+            worker.execute {
+                val sent = runCatching { requireNotNull(node) { "自动配对未开启" }.sendFile(java.io.File(path)) }
+                status = sent.fold({ "文件已加密发送（$it 字节）" }, { "文件发送失败：${it.message ?: it.javaClass.simpleName}" })
+                updateNotification(status)
+            }
+            return START_NOT_STICKY
+        }
         val account = intent?.getStringExtra(EXTRA_ACCOUNT).orEmpty()
         val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
         val invalid = AccountLinkNode.validate(account, password)
@@ -146,6 +155,8 @@ class AccountLinkService : Service() {
         const val ACTION_STOP = "com.erci.ime.link.STOP_ACCOUNT_PAIRING"
         const val ACTION_SEND_CLIPBOARD = "com.erci.ime.link.SEND_CLIPBOARD"
         const val EXTRA_CLIPBOARD_TEXT = "erci.link.clipboardText"
+        const val ACTION_SEND_FILE = "com.erci.ime.link.SEND_FILE"
+        const val EXTRA_FILE_PATH = "erci.link.filePath"
         private const val NOTIF_ID = 47833
     }
 }

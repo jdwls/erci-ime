@@ -111,6 +111,26 @@ class AccountLinkTest {
         } finally { a.stop(); b.stop(); dir.deleteRecursively(); dir2.deleteRecursively() }
     }
 
+    @Test fun `resumes from persisted aligned part and sends only remaining chunks`() {
+        val tcpA=freeTcp(); val tcpB=freeTcp(); val udpA=freeUdp(); val udpB=freeUdp(); val dir=Files.createTempDirectory("erci-resume-dst").toFile(); val dir2=Files.createTempDirectory("erci-resume-src").toFile()
+        val paired=CountDownLatch(2); val senderOffsets=CopyOnWriteArrayList<Long>(); val received=CopyOnWriteArrayList<AccountLinkEvent.FileReceived>(); val done=CountDownLatch(1)
+        val creds=AccountCredentials("resume@example","Resume-Password-2026"); val chunk=1024*1024
+        val total=chunk*2+333333
+        val payload=ByteArray(total){((it*17+it/31)%253).toByte()}; val file=java.io.File(dir2,"断点续传.bin").apply{writeBytes(payload)}
+        val hash=java.security.MessageDigest.getInstance("SHA-256").digest(payload).joinToString(""){"%02x".format(it)}
+        val tid=java.security.MessageDigest.getInstance("SHA-256").digest("erci-file-v1|${file.name}|$total|$hash".toByteArray()).joinToString(""){"%02x".format(it)}.take(32)
+        // 模拟上次中断：已确认第一整块，再加一点未确认尾字节；接收端必须截回1MiB边界再续传。
+        val part=java.io.File(dir,".$tid.erci-part"); part.writeBytes(payload.copyOfRange(0,chunk+1234))
+        val a=AccountLinkNode(creds,"桌面","windows","00000000-0000-0000-0000-000000000031",tcpA,udpA,listOf(InetSocketAddress("127.0.0.1",udpB)),receiveDir=null){if(it is AccountLinkEvent.Paired)paired.countDown();if(it is AccountLinkEvent.FileProgress && it.received>0)senderOffsets+=it.received}
+        val b=AccountLinkNode(creds,"手机","android","00000000-0000-0000-0000-000000000032",tcpB,udpB,listOf(InetSocketAddress("127.0.0.1",udpA)),receiveDir=dir){if(it is AccountLinkEvent.Paired)paired.countDown();if(it is AccountLinkEvent.FileReceived){received+=it;done.countDown()}}
+        try {
+            assertTrue(a.start().isSuccess); assertTrue(b.start().isSuccess); assertTrue(paired.await(12,TimeUnit.SECONDS))
+            assertEquals(total.toLong(),a.sendFile(file)); assertTrue(done.await(15,TimeUnit.SECONDS)); assertEquals(1,received.size)
+            assertTrue(java.io.File(received.first().path).readBytes().contentEquals(payload)); assertEquals(".$tid.erci-part",part.name)
+            assertFalse(part.exists()); assertFalse(chunk.toLong() in senderOffsets,"第一整块不应重发，实际 sender offsets=$senderOffsets"); assertEquals((chunk*2).toLong(),senderOffsets.first()); assertEquals(total.toLong(),senderOffsets.last())
+        } finally { a.stop(); b.stop(); dir.deleteRecursively(); dir2.deleteRecursively() }
+    }
+
     @Test fun `invalid credentials fail before binding sockets`() {
         val node = AccountLinkNode(AccountCredentials("a", "short"), "x", "android")
         assertTrue(node.start().isFailure)
