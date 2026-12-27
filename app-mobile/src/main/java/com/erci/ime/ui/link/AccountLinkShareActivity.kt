@@ -132,13 +132,14 @@ class AccountLinkShareActivity : Activity() {
                     // 用户在互联页取消的是当前发送；不继续自动启动列表中的下一份。
                     if (message.contains("发送已取消")) cancelled = true
                 }
+                if (service.isFileSendCancelled()) cancelled = true
                 if (cancelled) break
             }
             val unsent = files.size - sent - failed.size
             val summary = buildString {
                 append("分享完成：已发送 $sent 个" + if (targetName != null) "到 $targetName" else "")
                 if (failed.isNotEmpty()) append("，失败 ${failed.size} 个")
-                if (cancelled && unsent > 0) append("，取消后未发送 $unsent 个")
+                if (cancelled) append("，已取消部分设备" + if (unsent > 0) "，余下 $unsent 个文件未发送" else "")
                 if (failed.isNotEmpty()) append("\n").append(failed.take(3).joinToString("\n")).append(if (failed.size > 3) "\n…其余失败见连接状态" else "")
             }
             runOnUiThread { if (!isDestroyed) Toast.makeText(this, summary, Toast.LENGTH_LONG).show(); finish() }

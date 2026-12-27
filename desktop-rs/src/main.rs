@@ -41,7 +41,7 @@ fn main() {
         { eprintln!("--send 仅支持 Windows"); std::process::exit(2); }
     }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack cancel-and-retry=rust-single-worker-gui os-clipboard-auto=optional-windows single-instance=windows tray-close=hide tray-native-wake=windows drag-drop-files=windows file-picker=native-multi gui-history=encrypted-events-and-inbound-text-recall context-menu=optional-hkcu-send-files legacy-v1=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack cancel-and-retry=rust-single-worker-gui file-broadcast=all-online-peers os-clipboard-auto=optional-windows single-instance=windows tray-close=hide tray-native-wake=windows drag-drop-files=windows file-picker=native-multi gui-history=encrypted-events-and-inbound-text-recall context-menu=optional-hkcu-send-files legacy-v1=not-migrated");
         return;
     }
     if args.first().map(String::as_str) != Some("--account-pair") {

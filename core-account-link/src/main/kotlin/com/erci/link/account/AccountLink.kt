@@ -146,6 +146,8 @@ class AccountLinkNode(
     @Volatile private var cancelFileRequested = false
     /** 请求取消当前发送：只停止后续分块，接收端已确认的.erci-part保留供下次续传。 */
     fun cancelFileSend() { cancelFileRequested = true }
+    /** 仅报告最近一次发送是否收到取消；用于批量分享在部分设备已成功后暂停余下文件。 */
+    fun wasFileSendCancelled(): Boolean = cancelFileRequested
     private val threads = CopyOnWriteArrayList<Thread>()
     private val json = Json { ignoreUnknownKeys = false }
     @Volatile private var server: ServerSocket? = null
@@ -420,6 +422,31 @@ class AccountLinkNode(
     private fun sendFileInternal(file: File, targetDeviceId: String?): Long {
         require(running.get()) { "自动配对未开启" }
         cancelFileRequested = false
+        return sendFileCore(file, targetDeviceId)
+    }
+
+    /** 默认发送到全部已认证在线设备：逐台独立续传确认/分块；全部失败抛错，取消且尚未成功也抛取消错误，否则返回成功台数。 */
+    fun sendFileToAll(file: File): Int {
+        require(running.get()) { "自动配对未开启" }
+        cancelFileRequested = false
+        val peers = connections.keys.toList()
+        if (peers.isEmpty()) throw IllegalStateException("没有已配对在线设备")
+        var sent = 0
+        var lastError: Throwable? = null
+        for (peerId in peers) {
+            if (cancelFileRequested) break
+            try { sendFileCore(file, peerId); sent++ } catch (t: Throwable) { lastError = t }
+            if (cancelFileRequested) break
+        }
+        if (sent == 0) {
+            if (cancelFileRequested) throw IllegalStateException("发送已取消，保留临时文件供续传")
+            throw lastError ?: IllegalStateException("没有已配对在线设备")
+        }
+        return sent
+    }
+
+    /** 已在运行且取消标志已由外层重置后，向指定设备执行一次完整文件发送。 */
+    private fun sendFileCore(file: File, targetDeviceId: String?): Long {
         val peerId = if (targetDeviceId != null) {
             targetDeviceId.takeIf { connections.containsKey(it) } ?: throw IllegalStateException("目标设备已离线，未改投其他设备")
         } else connections.entries.firstOrNull()?.key ?: throw IllegalStateException("没有已配对在线设备")

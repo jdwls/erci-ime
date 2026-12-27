@@ -137,6 +137,7 @@ impl PairingApp {
         let status = self.status.clone();
         let event_status = status.clone();
         let event_clip = self.clip_status.clone();
+        let event_outgoing = self.outgoing.clone();
         let event_received = self.received.clone();
         let event_history = self.history.clone();
         let history_key=crate::account::derive_key(&self.account,&self.password);
@@ -159,7 +160,13 @@ impl PairingApp {
                     Event::Clipboard { from_id: _, text } => { if text.len()<=2048 {history_payload=Some(text.clone());} if let Ok(mut r)=event_received.lock(){*r=text;} if let Ok(mut c)=event_clip.lock(){*c="已安全收到对方发送的文字（AES-256-GCM 认证通过）".into();} "已配对，对方发来加密文字".into() },
                     Event::ClipboardSent { peers } => { if let Ok(mut c)=event_clip.lock(){*c=format!("已加密发送给 {peers} 台在线设备");} "已配对，加密文字已发送".into() },
                     Event::FileOffer { from_id, transfer_id: _, name, size } => format!("文件传输请求：{name}（{}），来自 {}", human_bytes(size), if from_id.len()>8{&from_id[..8]}else{&from_id}),
-                    Event::FileProgress { from_id: _, transfer_id: _, name, received, total } => format!("正在传输 {name}：{} / {}", human_bytes(received), human_bytes(total)),
+                    Event::FileProgress { from_id: _, transfer_id: _, name, received, total } => {
+                        // 队列进度条按实际分块事件刷新；仅匹配当前发送文件名，不让接收/历史事件污染。
+                        if let Ok(mut queue)=event_outgoing.lock() {
+                            if queue.active.as_ref().and_then(|p|p.file_name()).map(|n|n.to_string_lossy()==name).unwrap_or(false) { queue.progress=(received,total); }
+                        }
+                        format!("正在传输 {name}：{} / {}", human_bytes(received), human_bytes(total))
+                    },
                     Event::FileReceived { from_id: _, transfer_id: _, name, path, bytes } => format!("已接收 {name}（{}）并通过SHA-256校验，保存到 {path}", human_bytes(bytes)),
                     Event::FileSent { transfer_id: _, name, bytes, peers } => format!("已发送 {name}（{}）给 {peers} 台设备", human_bytes(bytes)),
                     Event::FileError { transfer_id: _, message } => format!("文件传输失败：{message}"),
@@ -232,16 +239,26 @@ impl PairingApp {
         let _=std::thread::Builder::new().name("erci-file-send-ui".into()).spawn(move|| loop {
             let path={ let Ok(mut s)=outgoing.lock() else {break;}; let Some(path)=s.queue.pop_front() else {s.worker=false; s.active=None; s.progress=(0,0); break;}; s.active=Some(path.clone()); s.progress=(0,0); path };
             let result=node.send_file(&path);
-            let cancelled=result.as_ref().err().map(|e|e.contains("发送已取消")).unwrap_or(false);
+            let cancel_requested=node.file_cancel_requested();
             let Ok(mut s)=outgoing.lock() else {break;};
             s.active=None;
-            if cancelled {
-                s.queue.push_front(path); s.paused=true; s.worker=false; s.progress=(0,0);
-                if let Ok(mut msg)=status.lock(){*msg="发送已取消；已确认分块保留供续传，点击“继续发送等待的文件”后重试".into();}
+            if cancel_requested {
+                s.paused=true; s.worker=false;
+                match &result {
+                    Ok((_,bytes,sent)) if *sent>0 => {
+                        // 部分/全部设备已收到：不要再把同一文件自动重排，否则重试会给成功设备制造重复文件。
+                        s.sent+=1; s.progress=(*bytes,*bytes);
+                        if let Ok(mut msg)=status.lock(){*msg=format!("已发送到 {sent} 台设备；已取消其余设备并暂停队列，点击“继续发送等待的文件”可继续余下文件");}
+                    }
+                    _ => {
+                        s.queue.push_front(path); s.progress=(0,0);
+                        if let Ok(mut msg)=status.lock(){*msg="发送已取消，尚无设备收到完整文件；已确认分块保留供续传，点击“继续发送等待的文件”后重试".into();}
+                    }
+                }
                 break;
             }
             match result {
-                Ok((_,bytes,_)) => { s.sent+=1; s.progress=(bytes,bytes); let name=path.display().to_string(); if let Ok(mut msg)=status.lock(){*msg=format!("已发送 {name}（{}）",human_bytes(bytes));} }
+                Ok((_,bytes,peers)) => { s.sent+=1; s.progress=(bytes,bytes); let name=path.display().to_string(); if let Ok(mut msg)=status.lock(){*msg=format!("已发送 {name}（{}）到 {peers} 台设备",human_bytes(bytes));} }
                 Err(e) => { s.failed.push(path.clone()); if let Ok(mut msg)=status.lock(){*msg=format!("文件发送失败（{}）：{e}；可点击重试失败文件",path.display());} }
             }
         });

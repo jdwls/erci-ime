@@ -169,6 +169,10 @@ class AccountLinkTest {
             assertTrue(a.start().isSuccess);assertTrue(b.start().isSuccess);assertTrue(c.start().isSuccess);assertTrue(paired.await(15,TimeUnit.SECONDS),"桌面应发现并认证两台手机")
             assertEquals(1,a.sendClipboardTo("仅B收到的定向文字",b.deviceId));assertTrue(bClip.await(10,TimeUnit.SECONDS));Thread.sleep(500);assertTrue(cClip.isEmpty(),"定向文字不得广播给C：$cClip")
             assertEquals(file.length(),a.sendFileTo(file,c.deviceId));assertTrue(cFile.await(15,TimeUnit.SECONDS));Thread.sleep(300);assertTrue(bFile.isEmpty(),"定向文件不得发送给B");assertEquals(1,gotC.size);assertTrue(java.io.File(gotC[0].path).readBytes().contentEquals(payload))
+            // 默认发送应覆盖全部在线设备：同一个文件同时完成到B和C，重名各自安全落盘。
+            assertEquals(2,a.sendFileToAll(file),"默认文件发送应到两台已认证在线设备");val allUntil=System.currentTimeMillis()+15000
+            while((bFile.size<1 || gotC.size<2) && System.currentTimeMillis()<allUntil)Thread.sleep(30)
+            assertEquals(1,bFile.size,"B应收到默认发送的文件");assertEquals(2,gotC.size,"C应收到定向和默认发送两份");assertTrue(java.io.File(bFile[0].path).readBytes().contentEquals(payload));assertTrue(java.io.File(gotC[1].path).readBytes().contentEquals(payload));assertFalse(a.wasFileSendCancelled())
             assertTrue(runCatching{a.sendClipboardTo("不应广播","missing-device")}.isFailure);assertTrue(runCatching{a.sendFileTo(file,"missing-device")}.isFailure)
         } finally { a.stop();b.stop();c.stop();dirB.deleteRecursively();dirC.deleteRecursively();dirA.deleteRecursively() }
     }

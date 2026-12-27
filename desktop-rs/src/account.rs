@@ -308,7 +308,11 @@ impl AccountLinkNode {
     /// 请求取消当前文件发送；不关闭连接，已写入接收端的完整分块保留供下次续传。
     pub fn cancel_file_send(&self) { self.file_cancel.store(true, Ordering::SeqCst); }
 
-    /// 发送单个常规文件到首个在线已认证设备：1MiB明文块、逐块独立AES-GCM、最终SHA-256校验；不覆盖接收端同名文件。
+    /// 是否收到当前/最近一次发送的取消请求；GUI用它在部分设备已成功后不再重排当前文件。
+    pub fn file_cancel_requested(&self) -> bool { self.file_cancel.load(Ordering::SeqCst) }
+
+    /// 默认发送到全部已认证在线设备：顺序逐台发送，每台独立1MiB加密分块、续传确认与摘要校验。
+    /// 全部失败返回Err；取消且尚未发送任何设备返回含“发送已取消”的Err；其余返回成功台数。
     pub fn send_file(&self, path:&Path) -> Result<(String,u64,usize),String> {
         if !self.running.load(Ordering::SeqCst) { return Err("自动配对未开启".into()); }
         self.file_cancel.store(false, Ordering::SeqCst);
@@ -323,7 +327,29 @@ impl AccountLinkNode {
         if total!=meta.len() { return Err("读取期间文件大小发生变化".into()); }
         let digest=hex(&hasher.finalize());
         let transfer_id=file_transfer_id(&name,total,&digest);
-        let peer_id=self.writers.lock().ok().and_then(|m|m.keys().next().cloned()).ok_or_else(||"没有已配对在线设备".to_string())?;
+        let peers:Vec<String>=self.writers.lock().map_err(|_|"会话列表不可用".to_string())?.keys().cloned().collect();
+        if peers.is_empty() { return Err("没有已配对在线设备".into()); }
+        let mut sent=0usize; let mut failures=Vec::new();
+        for peer_id in &peers {
+            if self.file_cancel.load(Ordering::SeqCst) { break; }
+            match self.send_file_peer(path,peer_id,name.clone(),total,digest.clone(),transfer_id.clone()) {
+                Ok(())=>sent+=1,
+                Err(e)=>failures.push(format!("{}：{e}",peer_id.chars().take(8).collect::<String>())),
+            }
+            if self.file_cancel.load(Ordering::SeqCst) { break; }
+        }
+        if sent==0 {
+            let msg=if self.file_cancel.load(Ordering::SeqCst) { format!("发送已取消，保留临时文件供续传{}",if failures.is_empty(){"".into()}else{format!("（{}）",failures.join("；"))}) } else { format!("文件发送失败：{}",failures.join("；")) };
+            return Err(msg);
+        }
+        (self.on_event)(Event::FileSent{transfer_id:transfer_id.clone(),name,bytes:total,peers:sent});
+        Ok((transfer_id,total,sent))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_file_peer(&self, path:&Path, peer_id:&str, name:String, total:u64, digest:String, transfer_id:String) -> Result<(),String> {
+        let mut buf=vec![0u8;FILE_CHUNK_BYTES];
+        let mut source=File::open(path).map_err(|e|e.to_string())?;
         let (ack_tx,ack_rx)=mpsc::channel::<u64>();
         if let Ok(mut acks)=self.file_acks.lock(){ acks.insert(transfer_id.clone(),ack_tx); }
         let offer=serde_json::to_vec(&FileOfferPayload{kind:"file_offer".into(),transfer_id:transfer_id.clone(),name:name.clone(),size:total,sha256:digest}).map_err(|e|e.to_string())?;
@@ -360,8 +386,7 @@ impl AccountLinkNode {
             offset+=want as u64; index+=1;
             (self.on_event)(Event::FileProgress{from_id:self.device_id.clone(),transfer_id:transfer_id.clone(),name:name.clone(),received:offset,total});
         }
-        (self.on_event)(Event::FileSent{transfer_id:transfer_id.clone(),name,bytes:total,peers:1});
-        Ok((transfer_id,total,1))
+        Ok(())
     }
 
     fn send_encrypted_to(&self, peer_id:&str, kind:&str, payload:&[u8]) -> Result<(),String> {
@@ -428,8 +453,13 @@ fn connect_client(host:&str,port:u16,account:&str,key:&[u8;32],me:&str,name:&str
 fn hold(peer:Peer, mut reader:BufReader<TcpStream>, stream:TcpStream, local_id:&str, key:&[u8;32], running:&AtomicBool, peers:&Arc<Mutex<HashMap<String,Peer>>>, writers:&Arc<Mutex<HashMap<String,TcpStream>>>, download_dir: Option<PathBuf>, file_acks: Arc<Mutex<HashMap<String,mpsc::Sender<u64>>>>, event:&Arc<dyn Fn(Event)+Send+Sync>) {
     let mut incoming: HashMap<String, IncomingFile> = HashMap::new();
     if !running.load(Ordering::SeqCst){return;}
+    // 同一对端的并发拨号只能有一个存活会话：在写表锁内检查并插入，重复认证连接直接关闭且不发布Paired。
+    let Ok(writer)=stream.try_clone() else {return;};
+    if let Ok(mut map)=writers.lock() {
+        if map.contains_key(&peer.device_id) { return; }
+        map.insert(peer.device_id.clone(),writer);
+    } else { return; }
     if let Ok(mut map)=peers.lock(){map.insert(peer.device_id.clone(),peer.clone());}
-    if let Ok(mut map)=writers.lock(){ if let Ok(w)=stream.try_clone(){map.insert(peer.device_id.clone(),w);} }
     (event)(Event::Paired(peer.clone()));
     reader.get_ref().set_read_timeout(Some(Duration::from_millis(500))).ok();
     let mut line=String::new();

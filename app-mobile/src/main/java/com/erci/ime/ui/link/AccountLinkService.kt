@@ -37,7 +37,8 @@ class AccountLinkService : Service() {
         }
         fun lastReceived(): String = lastReceived
         /** 由页面后台线程调用；不把文件/网络工作放到主线程。 */
-        fun sendFile(file: java.io.File): Result<Long> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendFile(file) }
+        fun sendFile(file: java.io.File): Result<Int> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendFileToAll(file) }
+        fun isFileSendCancelled(): Boolean = node?.wasFileSendCancelled() == true
         fun receivedDirectory(): java.io.File = java.io.File(getExternalFilesDir("ErciLink") ?: filesDir, "received")
         fun history(): List<AccountLinkHistory.Record> = history?.load().orEmpty()
         fun clearHistory() { history?.clear() }
