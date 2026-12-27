@@ -143,6 +143,9 @@ class AccountLinkNode(
     private val running = AtomicBoolean(false)
     private val connections = ConcurrentHashMap<String, Socket>()
     private val pendingAcks = ConcurrentHashMap<String, CompletableFuture<Long>>()
+    @Volatile private var cancelFileRequested = false
+    /** 请求取消当前发送：只停止后续分块，接收端已确认的.erci-part保留供下次续传。 */
+    fun cancelFileSend() { cancelFileRequested = true }
     private val threads = CopyOnWriteArrayList<Thread>()
     private val json = Json { ignoreUnknownKeys = false }
     @Volatile private var server: ServerSocket? = null
@@ -404,6 +407,7 @@ class AccountLinkNode(
     /** 发送普通非空文件给首个已认证在线设备；1MiB分块、逐块AES-GCM、支持.erci-part对齐续传。必须后台线程调用。 */
     fun sendFile(file: File): Long {
         require(running.get()) { "自动配对未开启" }
+        cancelFileRequested = false
         val peerId: String; connections.entries.firstOrNull()?.let { peerId = it.key } ?: throw IllegalStateException("没有已配对在线设备")
         val name = file.name
         require(file.isFile && safeName(name)) { "只能发送有安全文件名的普通文件" }
@@ -419,6 +423,7 @@ class AccountLinkNode(
             RandomAccessFile(file, "r").use { src ->
                 src.seek(start); var offset = start; var index = (start / FILE_CHUNK_BYTES).toInt()
                 while (offset < total) {
+                    if (cancelFileRequested) throw IllegalStateException("发送已取消，保留临时文件供续传")
                     val want = minOf(total - offset, FILE_CHUNK_BYTES.toLong()).toInt(); val data = ByteArray(want); src.readFully(data)
                     sendEncryptedTo(peerId, "file_chunk", json.encodeToString(FileChunkPayload("file_chunk", tid, index, offset, b64(data))))
                     offset += want; index++; onEvent(AccountLinkEvent.FileProgress(tid, name, offset, total))

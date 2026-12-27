@@ -40,11 +40,16 @@ class AccountLinkService : Service() {
         fun receivedDirectory(): java.io.File = java.io.File(getExternalFilesDir("ErciLink") ?: filesDir, "received")
         fun history(): List<AccountLinkHistory.Record> = history?.load().orEmpty()
         fun clearHistory() { history?.clear() }
+        fun transferPercent(): Int = filePercent
+        fun isTransferring(): Boolean = fileTransferring
+        fun cancelFileSend() { node?.cancelFileSend() }
     }
 
     @Volatile private var status = "尚未开启"
     @Volatile private var lastReceived = ""
     @Volatile private var history: AccountLinkHistory? = null
+    @Volatile private var filePercent = -1
+    @Volatile private var fileTransferring = false
     @Volatile private var node: AccountLinkNode? = null
     private val binder = LocalBinder()
     /** PBKDF2 120k 在主线程会触发 ANR：后台单线程创建，代次保证最后一次启动请求获胜。 */
@@ -130,10 +135,10 @@ class AccountLinkService : Service() {
                 writeSystemClipboard(event.text)
                 "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；已自动回放到剪贴板"
             }
-            is AccountLinkEvent.FileProgress -> "正在传输 ${event.name}：${event.received}/${event.total} 字节"
-            is AccountLinkEvent.FileReceived -> "文件已接收并校验：${event.name}（${event.bytes} 字节）"
-            is AccountLinkEvent.FileSent -> "文件已发送：${event.name}（${event.bytes} 字节）"
-            is AccountLinkEvent.FileError -> "文件传输失败：${event.message}"
+            is AccountLinkEvent.FileProgress -> { filePercent = if (event.total > 0) ((event.received * 100) / event.total).toInt().coerceIn(0, 100) else 0; fileTransferring = event.received < event.total; "正在传输 ${event.name}：${event.received}/${event.total} 字节（$filePercent%）" }
+            is AccountLinkEvent.FileReceived -> { fileTransferring = false; filePercent = 100; "文件已接收并校验：${event.name}（${event.bytes} 字节）" }
+            is AccountLinkEvent.FileSent -> { fileTransferring = false; filePercent = 100; "文件已发送：${event.name}（${event.bytes} 字节）" }
+            is AccountLinkEvent.FileError -> { fileTransferring = false; "文件传输失败：${event.message}" }
         }
         runCatching {
             when (event) {

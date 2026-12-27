@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -37,6 +38,8 @@ class AccountLinkActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var error: TextView
     private lateinit var historyHost: LinearLayout
+    private lateinit var transferBar: ProgressBar
+    private lateinit var cancelTransfer: TextView
     private var historySignature: String? = null
     private var binder: AccountLinkService.LocalBinder? = null
     private var bound = false
@@ -134,6 +137,10 @@ class AccountLinkActivity : Activity() {
             addView(TextView(this@AccountLinkActivity).apply { text = "●"; textSize = 13f; setTextColor(palette.accent); includeFontPadding = false })
             status = TextView(this@AccountLinkActivity).apply { text = "尚未开启。开启后仅在前台配对服务运行时使用本机局域网与网络权限。"; textSize = 15f; setTextColor(palette.panelText); setPadding(0, dp(8), 0, dp(4)); setLineSpacing(dpF(3f), 1f) }
             addView(status)
+            transferBar = ProgressBar(this@AccountLinkActivity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
+            addView(transferBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(12) })
+            cancelTransfer = primaryButton("取消当前文件发送").apply { visibility = View.GONE; setOnClickListener { binder?.cancelFileSend(); status.text = "正在取消…已发送的整块保留供续传" } }
+            addView(cancelTransfer)
             addView(TextView(this@AccountLinkActivity).apply {
                 text = "安全说明：密码只保留在内存中用于本机 PBKDF2 派生，不上传、不写入设置或日志；账号与密码错误均不会建立配对。请使用仅本互联使用的密码，长度至少8位。当前阶段支持认证配对、在线状态及AES-256-GCM加密文字；文件传输和历史记录尚未接入此账号通道。"
                 textSize = 12.5f; setTextColor(palette.panelSecondary); setPadding(0, dp(12), 0, 0); setLineSpacing(dpF(3f), 1f)
@@ -210,6 +217,10 @@ class AccountLinkActivity : Activity() {
             val received = service.lastReceived()
             status.text = service.statusText() + if (received.isNotEmpty()) "\n最近收到：" + received else ""
             action.text = if (service.isActive()) "停止自动配对" else "开始自动配对"
+            val transferring = service.isTransferring()
+            transferBar.visibility = if (service.transferPercent() >= 0) View.VISIBLE else View.GONE
+            transferBar.progress = service.transferPercent().coerceAtLeast(0)
+            cancelTransfer.visibility = if (transferring) View.VISIBLE else View.GONE
             val records = service.history()
             val sig = records.joinToString("|") { "${it.at}:${it.direction}:${it.kind}:${it.name}:${it.bytes}:${it.text.length}" }
             if (sig != historySignature && ::historyHost.isInitialized) {
