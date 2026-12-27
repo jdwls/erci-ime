@@ -79,6 +79,10 @@ class AccountLinkTest {
             assertTrue(paired.await(12,TimeUnit.SECONDS))
             assertEquals(1,a.sendClipboard("来自桌面 AES-GCM ✓ 123"))
             assertTrue(gotByB.await(5,TimeUnit.SECONDS)); assertEquals(listOf("来自桌面 AES-GCM ✓ 123"),seenB)
+            // 覆盖保持连接读超时后的空闲期：服务端不能因为1秒读超时把已认证写连接移除。
+            Thread.sleep(2200)
+            assertEquals(1,b.peerCount)
+            assertEquals(1,a.peerCount)
             assertEquals(1,b.sendClipboard("来自手机回传"))
             assertTrue(gotByA.await(5,TimeUnit.SECONDS)); assertEquals(listOf("来自手机回传"),seenA)
             assertTrue(runCatching { a.sendClipboard("") }.isFailure)
