@@ -14,6 +14,13 @@ class CandidateOrdererTest {
         )
     }
 
+    @Test fun `single-letter mode rejects remembered multi-character words and keeps used single characters`() {
+        val singles = listOf("而", "二", "嗯", "儿")
+        assertEquals(emptyList<String>(), CandidateOrderer.personalForSingleLetter(listOf("二级", "而且"), singles))
+        assertEquals(listOf("二", "而"), CandidateOrderer.personalForSingleLetter(listOf("二级", "二", "而", "没收录字"), singles))
+        assertEquals(listOf("二", "而", "嗯", "儿"), CandidateOrderer.arrange(listOf("而", "二", "嗯", "儿"), singles.toSet(), mapOf("二" to 8, "而" to 2)))
+    }
+
     @Test fun `personal ordering works when exact group is empty such as shorthand`() {
         val candidates = listOf("怎么样", "在没有", "怎么用")
         assertEquals(

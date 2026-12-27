@@ -101,6 +101,7 @@ class LexiconProvider(context: Context) {
                 val singles = current.lookupSingleInitial(normalized[0], limit)
                 if (singles.isNotEmpty()) {
                     candidatePinyin = singles.associate { it.word to it.pinyin }
+                    candidateExactWords = singles.map { it.word }.toSet()
                     return singles.map { it.word }
                 }
             }

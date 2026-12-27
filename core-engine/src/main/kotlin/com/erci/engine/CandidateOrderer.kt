@@ -6,6 +6,12 @@ package com.erci.engine
  * exactWords 为空（简拼、纠错、联想无精确前缀）时退化为对全部候选应用个人优先。
  */
 object CandidateOrderer {
+    /** 单字母模式：个人记忆只可调整已有单字的顺序，多字旧词和不在单字表中的词一律不得注入。 */
+    fun personalForSingleLetter(recalled: List<String>, staticSingles: List<String>): List<String> {
+        val allowed = staticSingles.filter { it.length == 1 }.toSet()
+        return recalled.filter { it.length == 1 && it in allowed }
+    }
+
     fun arrange(
         candidates: List<String>,
         exactWords: Set<String>,

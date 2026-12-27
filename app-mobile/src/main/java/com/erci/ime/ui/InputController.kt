@@ -574,7 +574,11 @@ class InputController(
             // 无精确前缀（zmy 简拼、纠错）时 exact 集为空，个人常用词仍可整体置顶。
             val static = lexiconProvider.suggestWords(prefix, MAX_CANDIDATES)
             val exactWords = lexiconProvider.exactSuggestionWords()
-            val learned = userWords.suggest(prefix, MAX_CANDIDATES)
+            // M43：单字母时静态表只含单字；个人别名记忆也必须过滤为表内单字，
+            // 否则以前用 e 选过的多字词“二级”会重新混入并抢占首候选。
+            val singleLetter = prefix.length == 1 && prefix[0] in 'a'..'z'
+            val recalled = userWords.suggest(prefix, MAX_CANDIDATES)
+            val learned = if (singleLetter) CandidateOrderer.personalForSingleLetter(recalled, static) else recalled
             val merged = (learned + static).distinct()
             CandidateOrderer.arrange(merged, exactWords, userWords.usageCounts()).take(MAX_CANDIDATES)
         }
