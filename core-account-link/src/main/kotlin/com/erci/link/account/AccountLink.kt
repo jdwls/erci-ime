@@ -149,6 +149,8 @@ class AccountLinkNode(
     @Volatile private var udp: DatagramSocket? = null
 
     val peerCount: Int get() = connections.size
+    /** 仅供同进程加密历史使用；返回主密钥副本，调用方不得写日志或持久化为明文。 */
+    fun historyKey(): ByteArray = master.copyOf()
 
     fun start(): Result<Unit> = runCatching {
         val invalid = AccountCredentials.validate(account, String(password))

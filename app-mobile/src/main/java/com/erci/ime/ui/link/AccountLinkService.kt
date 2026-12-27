@@ -11,6 +11,7 @@ import android.os.IBinder
 import com.erci.ime.R
 import com.erci.link.account.AccountCredentials
 import com.erci.link.account.AccountLinkEvent
+import com.erci.link.account.AccountLinkHistory
 import com.erci.link.account.AccountLinkNode
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -24,16 +25,21 @@ class AccountLinkService : Service() {
         fun stopPairing() = this@AccountLinkService.stopPairing()
         /** 网络写必须在工作线程；返回真实结果给页面，错误不含文本/密钥。 */
         fun sendClipboard(text: String): Result<Int> = runCatching {
-            worker.submit(java.util.concurrent.Callable { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }).get(3, java.util.concurrent.TimeUnit.SECONDS)
+            val count = worker.submit(java.util.concurrent.Callable { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }).get(3, java.util.concurrent.TimeUnit.SECONDS)
+            if (count > 0) history?.append(AccountLinkHistory.Record("OUT", "clipboard", "加密文字", text, 0, System.currentTimeMillis()))
+            count
         }
         fun lastReceived(): String = lastReceived
         /** 由页面后台线程调用；不把文件/网络工作放到主线程。 */
         fun sendFile(file: java.io.File): Result<Long> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendFile(file) }
         fun receivedDirectory(): java.io.File = java.io.File(getExternalFilesDir("ErciLink") ?: filesDir, "received")
+        fun history(): List<AccountLinkHistory.Record> = history?.load().orEmpty()
+        fun clearHistory() { history?.clear() }
     }
 
     @Volatile private var status = "尚未开启"
     @Volatile private var lastReceived = ""
+    @Volatile private var history: AccountLinkHistory? = null
     @Volatile private var node: AccountLinkNode? = null
     private val binder = LocalBinder()
     /** PBKDF2 120k 在主线程会触发 ANR：后台单线程创建，代次保证最后一次启动请求获胜。 */
@@ -52,6 +58,7 @@ class AccountLinkService : Service() {
             val text = intent.getStringExtra(EXTRA_CLIPBOARD_TEXT).orEmpty()
             worker.execute {
                 val sent = runCatching { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }
+                if (sent.getOrNull()?.let { it > 0 } == true) runCatching { history?.append(AccountLinkHistory.Record("OUT", "clipboard", "加密文字", text, 0, System.currentTimeMillis())) }
                 status = sent.fold({ "已加密发送到 $it 台在线设备 · 当前连接 ${node?.peerCount ?: 0}" }, { "发送失败：${it.message ?: "未知错误"} · 当前连接 ${node?.peerCount ?: 0}" })
                 updateNotification(status)
             }
@@ -92,6 +99,8 @@ class AccountLinkService : Service() {
                 onFailure = { "启动失败：${it.message ?: "端口被占用或网络不可用"}" },
             )
             node = if (outcome.isSuccess) created else null.also { created.stop() }
+            if (outcome.isSuccess) runCatching { history = AccountLinkHistory(java.io.File(filesDir, "erci-link-history.bin").toPath(), created.historyKey()) }
+                .onFailure { history = null; status += " · 历史暂不可用：${it.javaClass.simpleName}" }
             updateNotification(status)
         }
         return START_NOT_STICKY
@@ -109,6 +118,15 @@ class AccountLinkService : Service() {
             is AccountLinkEvent.FileReceived -> "文件已接收并校验：${event.name}（${event.bytes} 字节）"
             is AccountLinkEvent.FileSent -> "文件已发送：${event.name}（${event.bytes} 字节）"
             is AccountLinkEvent.FileError -> "文件传输失败：${event.message}"
+        }
+        runCatching {
+            when (event) {
+                is AccountLinkEvent.Clipboard -> history?.append(AccountLinkHistory.Record("IN", "clipboard", "加密文字", event.text, 0, System.currentTimeMillis()))
+                is AccountLinkEvent.FileReceived -> history?.append(AccountLinkHistory.Record("IN", "file", event.name, event.path, event.bytes, System.currentTimeMillis()))
+                is AccountLinkEvent.FileSent -> history?.append(AccountLinkHistory.Record("OUT", "file", event.name, "", event.bytes, System.currentTimeMillis()))
+                is AccountLinkEvent.FileError -> if (event.transferId != "unknown") Unit
+                else -> Unit
+            }
         }
         updateNotification(status)
     }

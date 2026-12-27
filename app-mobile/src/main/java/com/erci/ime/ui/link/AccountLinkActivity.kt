@@ -24,6 +24,9 @@ import com.erci.ime.ui.theme.ThemePalette
 import com.erci.ime.ui.theme.ThemeRepository
 import com.erci.link.account.AccountCredentials
 import com.erci.link.account.AccountLinkNode
+import com.erci.link.account.AccountLinkHistory
+import android.content.ClipData
+import android.content.ClipboardManager
 
 /** 账号密码自动配对页（不提供六位码/二维码，不申请相机）。 */
 class AccountLinkActivity : Activity() {
@@ -33,6 +36,8 @@ class AccountLinkActivity : Activity() {
     private lateinit var action: TextView
     private lateinit var status: TextView
     private lateinit var error: TextView
+    private lateinit var historyHost: LinearLayout
+    private var historySignature: String? = null
     private var binder: AccountLinkService.LocalBinder? = null
     private var bound = false
     private var binding = false
@@ -134,6 +139,8 @@ class AccountLinkActivity : Activity() {
                 textSize = 12.5f; setTextColor(palette.panelSecondary); setPadding(0, dp(12), 0, 0); setLineSpacing(dpF(3f), 1f)
             })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(TextView(this).apply { text = "加密历史（本地回放）"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary); setPadding(dp(6), dp(24), 0, dp(10)) })
+        content.addView(card().apply { historyHost = LinearLayout(this@AccountLinkActivity).apply { orientation = LinearLayout.VERTICAL }; addView(historyHost) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
@@ -203,6 +210,19 @@ class AccountLinkActivity : Activity() {
             val received = service.lastReceived()
             status.text = service.statusText() + if (received.isNotEmpty()) "\n最近收到：" + received else ""
             action.text = if (service.isActive()) "停止自动配对" else "开始自动配对"
+            val records = service.history()
+            val sig = records.joinToString("|") { "${it.at}:${it.direction}:${it.kind}:${it.name}:${it.bytes}:${it.text.length}" }
+            if (sig != historySignature && ::historyHost.isInitialized) {
+                historySignature = sig; historyHost.removeAllViews()
+                if (records.isEmpty()) historyHost.addView(TextView(this).apply { text = "暂无历史。收发成功的文字与文件会加密保存在本机。"; textSize = 13f; setTextColor(palette.panelSecondary); setPadding(dp(4), dp(8), dp(4), dp(8)) })
+                for (r in records.asReversed().take(30)) {
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(8), dp(4), dp(8)) }
+                    val label = (if (r.direction == "IN") "收到" else "发出") + if (r.kind == "clipboard") "文字：${r.text.take(36)}" else "文件：${r.name}（${r.bytes}字节）" + if (r.direction == "IN" && r.text.isNotEmpty()) "\n${r.text}" else ""
+                    row.addView(TextView(this).apply { text = label; textSize = 13f; setTextColor(palette.panelText); maxLines = 4 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    if (r.kind == "clipboard") row.addView(TextView(this).apply { text = "复制回放"; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.accentText); setPadding(dp(10), dp(7), dp(6), dp(7)); setOnClickListener { getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("ErciLink历史", r.text)); this@AccountLinkActivity.error.text = "已复制到剪贴板"; this@AccountLinkActivity.error.setTextColor(palette.accentText); this@AccountLinkActivity.error.visibility = View.VISIBLE } })
+                    historyHost.addView(row)
+                }
+            }
             // 启动中的历史显示先保留轮询；服务处于空闲时才停止节拍（不强制解绑，避免 onStart 反复绑定）。
         }
     }
