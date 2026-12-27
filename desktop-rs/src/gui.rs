@@ -1,0 +1,133 @@
+//! R2 Rust 原生桌面窗口：账号密码自动配对。其它页签在迁移完成前不伪造入口。
+use crate::account::{validate, AccountLinkNode, Credentials, Event};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, RichText, Vec2};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn run() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("ErciLink · Rust")
+            .with_inner_size(Vec2::new(580.0, 680.0))
+            .with_min_inner_size(Vec2::new(480.0, 600.0)),
+        ..Default::default()
+    };
+    eframe::run_native("ErciLink · Rust", options, Box::new(|cc| Ok(Box::new(PairingApp::new(cc)))))
+}
+
+struct PairingApp {
+    account: String,
+    password: String,
+    error: Option<String>,
+    status: Arc<Mutex<String>>,
+    node: Option<AccountLinkNode>,
+}
+
+impl PairingApp {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        install_cjk_font(&cc.egui_ctx);
+        let mut visuals = egui::Visuals::light();
+        visuals.panel_fill = Color32::from_rgb(244, 246, 251);
+        visuals.window_fill = Color32::from_rgb(244, 246, 251);
+        cc.egui_ctx.set_visuals(visuals);
+        Self { account: String::new(), password: String::new(), error: None,
+            status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None }
+    }
+    fn running(&self) -> bool { self.node.is_some() }
+    fn stop(&mut self) {
+        if let Some(n) = self.node.take() { n.stop(); }
+        if let Ok(mut s) = self.status.lock() { *s = "已停止自动配对".into(); }
+    }
+    fn start(&mut self) {
+        self.error = None;
+        if let Some(e) = validate(&self.account, &self.password) { self.error = Some(e.into()); return; }
+        self.stop();
+        let status = self.status.clone();
+        let event_status = status.clone();
+        let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
+        let creds = Credentials::new(&self.account, &self.password);
+        let node = AccountLinkNode::new(creds, &host, "windows", crate::account::ACCOUNT_LINK_TCP_PORT, crate::account::ACCOUNT_LINK_UDP_PORT, None,
+            Arc::new(move |event| {
+                let text = match event {
+                    Event::Listening { .. } => "正在同一局域网寻找同一账号的设备…".to_string(),
+                    Event::Paired(p) => format!("已配对：{}（{}）", p.name, p.platform),
+                    Event::AuthenticationFailed(_) => "认证未通过：请确认两端账号、密码完全一致".into(),
+                    Event::Disconnected(_) => "对方已断开，继续自动寻找设备…".into(),
+                    Event::Error(msg) => format!("网络提示：{msg}"),
+                };
+                if let Ok(mut s) = event_status.lock() { *s = text; }
+            }));
+        match node {
+            Ok(n) => match n.start() {
+                Ok(()) => { self.node = Some(n); self.password.clear(); if let Ok(mut s)=status.lock(){*s="正在同一局域网寻找同一账号的设备…".into();} }
+                Err(e) => { n.stop(); self.error=Some(e); }
+            },
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+impl eframe::App for PairingApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.request_repaint_after(Duration::from_millis(300));
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 13.0, Color32::from_rgb(10, 116, 232));
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(25.0), Color32::WHITE);
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("ErciLink · Rust 原生版").size(23.0).strong().color(Color32::from_rgb(20, 32, 51)));
+                    ui.label(RichText::new(format!("v{VERSION} · 账号密码自动配对")).size(13.0).color(Color32::from_rgb(85, 100, 120)));
+                });
+            });
+            ui.add_space(16.0);
+            egui::Frame::new().fill(Color32::WHITE).corner_radius(18.0).inner_margin(18.0).show(ui, |ui| {
+                ui.label(RichText::new("同一账号密码自动配对").size(18.0).strong().color(Color32::from_rgb(20, 32, 51)));
+                ui.add_space(5.0);
+                ui.label(RichText::new("同一 Wi-Fi 下的 Android 手机与这台 Windows 电脑填写相同账号、相同密码，即自动发现并完成双向身份校验。\n无需互联码或二维码，不需要相机权限。").size(13.5).color(Color32::from_rgb(85, 100, 120)));
+                ui.add_space(14.0);
+                ui.label(RichText::new("账号").size(13.0).strong());
+                ui.add_enabled(!self.running(), egui::TextEdit::singleline(&mut self.account).hint_text("例如：home@example").desired_width(f32::INFINITY));
+                ui.add_space(10.0);
+                ui.label(RichText::new("密码（至少8位，只保留在内存）").size(13.0).strong());
+                ui.add_enabled(!self.running(), egui::TextEdit::singleline(&mut self.password).password(true).hint_text("不会保存到磁盘或日志").desired_width(f32::INFINITY));
+                if let Some(e) = &self.error { ui.add_space(6.0); ui.label(RichText::new(e).color(Color32::from_rgb(192, 38, 27)).size(13.0)); }
+                ui.add_space(14.0);
+                let button = egui::Button::new(RichText::new(if self.running() { "停止自动配对" } else { "开始自动配对" }).size(16.0).strong().color(Color32::WHITE))
+                    .fill(if self.running() { Color32::from_rgb(85, 100, 120) } else { Color32::from_rgb(10, 116, 232) }).min_size(Vec2::new(180.0, 44.0));
+                if ui.add(button).clicked() { if self.running() { self.stop(); } else { self.start(); } }
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.label(RichText::new("当前状态").size(13.0).strong().color(Color32::from_rgb(85, 100, 120)));
+                ui.add_space(4.0);
+                let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
+                let color = if status.starts_with("认证未通过") || status.starts_with("启动失败") { Color32::from_rgb(192, 38, 27) } else if self.running() { Color32::from_rgb(8, 117, 108) } else { Color32::from_rgb(85, 100, 120) };
+                ui.label(RichText::new(status).size(15.0).color(color));
+                ui.add_space(8.0);
+                ui.label(RichText::new("安全：密码仅用于本机 PBKDF2-HMAC-SHA256 派生，不上传、不写盘、不写日志；服务端与客户端双向校验 HMAC 成功才视为已配对。").size(12.0).color(Color32::from_rgb(100, 112, 130)));
+            });
+            ui.add_space(14.0);
+            egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
+                ui.label(RichText::new("Rust 迁移进度").size(14.0).strong().color(Color32::from_rgb(0, 102, 214)));
+                ui.label(RichText::new("● 已迁移：账号密码自动发现、PBKDF2/HMAC 双向认证、原生图形启动窗口\n○ 尚待迁移：剪贴板同步、加密文件传输、托盘与完整设置；当前请继续用 Kotlin 版完成这些业务").size(12.5).color(Color32::from_rgb(65, 82, 108)));
+            });
+        });
+    }
+}
+
+fn install_cjk_font(ctx: &egui::Context) {
+    let candidates = ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/msyh.ttf"];
+    let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) else { return };
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert("erci_cjk".into(), FontData::from_owned(bytes).into());
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "erci_cjk".into());
+    fonts.families.entry(FontFamily::Monospace).or_default().push("erci_cjk".into());
+    ctx.set_fonts(fonts);
+}
+
+impl Drop for PairingApp { fn drop(&mut self) { self.stop(); } }

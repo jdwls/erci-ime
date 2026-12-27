@@ -10,9 +10,17 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
     if args.iter().any(|a| a == "--self-check") {
-        // 诚实边界：Rust版本目前仅账号配对核心，不含GUI/旧v1剪贴板文件。
-        println!("ErciLink Rust {VERSION} account-core=ready gui=not-migrated legacy-v1=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-only legacy-v1=not-migrated");
         return;
+    }
+    if args.first().map(String::as_str) != Some("--account-pair") {
+        #[cfg(feature = "gui")]
+        {
+            if let Err(e) = erci_link_desktop::gui::run() { eprintln!("ErciLink Rust GUI 启动失败：{e}"); std::process::exit(1); }
+            return;
+        }
+        #[cfg(not(feature = "gui"))]
+        { eprintln!("此构建未包含 GUI；请使用默认 feature gui 或 --account-pair CLI。"); std::process::exit(2); }
     }
     let usage = "用法：erci-link-desktop --version | --self-check | --account-pair <账号> <密码> [--tcp-port N] [--udp-port N] [--peer-udp HOST:PORT]";
     if args.first().map(String::as_str) != Some("--account-pair") || args.len() < 3 { eprintln!("{usage}"); std::process::exit(2); }

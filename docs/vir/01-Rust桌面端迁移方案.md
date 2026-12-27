@@ -40,7 +40,7 @@
 |---|---|---|
 | R0 工具链+项目骨架 | cargo版本可打印、`cargo test`运行 | 已完成：隔离工具链 Rust/Cargo 1.101.0 GNU，`desktop-rs` 可构建 |
 | R1 Rust账号配对核心 | Rust单测：同凭据通过、错密码拒绝；与Kotlin真实回环可互认（Rust作为一端） | 部分完成：Rust↔Rust真实UDP/TCP回环4测试通过；跨语言固定向量/活连接互认尚待补 |
-| R2 Rust桌面入口 | Windows `erci-link.exe --self-check`返回状态/版本；原生窗口显示账号/密码配对并真跑成功 | 部分完成：release exe 1,695,167 B可运行`--version`/诚实`--self-check`与`--account-pair`CLI；GUI未迁移 |
+| R2 Rust桌面入口 | Windows `erci-link.exe --self-check`返回状态/版本；原生窗口显示账号/密码配对并真跑成功 | 部分完成：MSVC release GUI exe 5,112,832 B可启动原生窗口，含账号/密码配对界面、真实状态区；CLI仍保留。GUI按钮端到端点击未自动化；R3+未迁移 |
 | R3 UI功能对等 | 设备、剪贴板、文件、设置、托盘、单实例 | 待R2 |
 | R4 旧v1协议对等 | 旧Kotlin↔Rust互操作/加密向量/文件续传，全部旧测试语义覆盖 | 待 |
 | R5 切换交付 | Rust zip/exe替代 bat 默认推荐；旧Kotlin保留一个版本回退；README版本同步；未验收不删旧入口 | 待R2-R4 |

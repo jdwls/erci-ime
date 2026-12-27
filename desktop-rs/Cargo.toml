@@ -5,7 +5,12 @@ edition = "2021"
 license = "GPL-3.0-only"
 description = "ErciLink Windows desktop rewrite in Rust"
 
+[features]
+default = ["gui"]
+gui = ["dep:eframe"]
+
 [dependencies]
+eframe = { version = "0.31.1", optional = true }
 serde = { version = "1.0.217", features = ["derive"] }
 serde_json = "1.0.134"
 sha2 = "0.10.8"
