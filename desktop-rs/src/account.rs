@@ -268,16 +268,7 @@ impl AccountLinkNode {
         if text.is_empty() { return Err("剪贴板文字为空".into()); }
         if text.len() > MAX_CLIPBOARD_BYTES { return Err("文字超过64KiB限制".into()); }
         let payload=serde_json::to_vec(&ClipboardPayload{kind:"clipboard".into(),text:text.into()}).map_err(|e|e.to_string())?;
-        let (nonce,cipher)=seal("clipboard",self.device_id(),&self.key,&payload)?;
-        let mut line=serde_json::to_string(&E2eEnvelope{v:1,kind:"clipboard".into(),from:self.device_id.clone(),nonce,cipher}).map_err(|e|e.to_string())?;
-        line.push('\n');
-        let mut map=self.writers.lock().map_err(|_|"会话列表不可用".to_string())?;
-        let mut sent=0usize; let mut dead=vec![];
-        for (id,w) in map.iter_mut() {
-            if w.write_all(line.as_bytes()).and_then(|_| w.flush()).is_ok(){sent+=1;}else{dead.push(id.clone());}
-        }
-        for id in dead {map.remove(&id);}
-        if sent==0{return Err("没有已配对在线设备".into());}
+        let sent=self.broadcast_encrypted("clipboard",&payload)?;
         (self.on_event)(Event::ClipboardSent{peers:sent});
         Ok(sent)
     }

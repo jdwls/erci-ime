@@ -6,7 +6,7 @@ use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub fn run() -> eframe::Result<()> {
+pub fn run(activated: Arc<std::sync::atomic::AtomicBool>) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ErciLink · Rust")
@@ -14,7 +14,7 @@ pub fn run() -> eframe::Result<()> {
             .with_min_inner_size(Vec2::new(500.0, 640.0)),
         ..Default::default()
     };
-    eframe::run_native("ErciLink · Rust", options, Box::new(|cc| Ok(Box::new(PairingApp::new(cc)))))
+    eframe::run_native("ErciLink · Rust", options, Box::new(move |cc| Ok(Box::new(PairingApp::new(cc, activated)))))
 }
 
 struct PairingApp {
@@ -31,10 +31,11 @@ struct PairingApp {
     clipboard_auto: bool,
     last_clipboard: String,
     last_incoming: String,
+    activation: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl PairingApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, activation: Arc<std::sync::atomic::AtomicBool>) -> Self {
         install_cjk_font(&cc.egui_ctx);
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = Color32::from_rgb(244, 246, 251);
@@ -44,7 +45,7 @@ impl PairingApp {
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto: false,
-            last_clipboard: String::new(), last_incoming: String::new() }
+            last_clipboard: String::new(), last_incoming: String::new(), activation }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -126,6 +127,11 @@ impl PairingApp {
 
 impl eframe::App for PairingApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.activation.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if let Ok(mut s)=self.status.lock(){*s="已唤起现有 Rust 实例；同一时间只运行一个桌面窗口".into();}
+        }
         self.pump_system_clipboard();
         ctx.request_repaint_after(Duration::from_millis(300));
         egui::CentralPanel::default().show(ctx, |ui| {

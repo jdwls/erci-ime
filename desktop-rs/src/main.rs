@@ -10,13 +10,22 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack os-clipboard-auto=optional-windows legacy-v1=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack os-clipboard-auto=optional-windows single-instance=windows legacy-v1=not-migrated");
         return;
     }
     if args.first().map(String::as_str) != Some("--account-pair") {
         #[cfg(feature = "gui")]
         {
-            if let Err(e) = erci_link_desktop::gui::run() { eprintln!("ErciLink Rust GUI 启动失败：{e}"); std::process::exit(1); }
+            #[cfg(windows)]
+            let (primary, activated) = match erci_link_desktop::instance::try_acquire() {
+                Ok(Some(p)) => { let flag=p.activated.clone(); (Some(p), flag) },
+                Ok(None) => { println!("已唤起现有 ErciLink Rust 窗口"); return; },
+                Err(e) => { eprintln!("ErciLink 单实例保护失败：{e}"); std::process::exit(1); }
+            };
+            #[cfg(windows)]
+            if let Err(e) = erci_link_desktop::gui::run(activated) { eprintln!("ErciLink Rust GUI 启动失败：{e}"); drop(primary); std::process::exit(1); }
+            #[cfg(windows)]
+            drop(primary);
             return;
         }
         #[cfg(not(feature = "gui"))]
