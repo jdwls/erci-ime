@@ -100,6 +100,21 @@ class SettingsActivity : Activity() {
         )
 
         content.addView(buildTopBar(palette))
+        // M38：三个长内容由设置主页迁入独立二级页面；复用同一套真实构建逻辑与主题热更新。
+        when (intent.getStringExtra(EXTRA_PAGE)) {
+            PAGE_LEXICON -> {
+                content.addView(buildLexiconPreviewCard(palette), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f).toInt() })
+                setContentView(scroll); return
+            }
+            PAGE_VOICE -> {
+                content.addView(buildVoiceModelCard(palette), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f).toInt() })
+                setContentView(scroll); return
+            }
+            PAGE_AI -> {
+                content.addView(buildAiSettings(palette), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f).toInt() })
+                setContentView(scroll); return
+            }
+        }
         content.addView(buildHeroCard(palette))
 
         content.addView(sectionHeader(palette, R.string.settings_section_theme))
@@ -143,13 +158,13 @@ class SettingsActivity : Activity() {
             startActivity(Intent(this, MemoryManagerActivity::class.java))
         })
         content.addView(sectionHeader(palette, R.string.settings_section_lexicon))
-        content.addView(buildLexiconPreviewCard(palette))
+        content.addView(buildActionGroup(palette, R.string.settings_lexicon_title, R.string.settings_lexicon_entry_desc) { openSettingsPage(PAGE_LEXICON) })
 
         content.addView(sectionHeader(palette, R.string.settings_section_voice_model))
-        content.addView(buildVoiceModelCard(palette))
+        content.addView(buildActionGroup(palette, R.string.settings_section_voice_model, R.string.settings_voice_model_entry_desc) { openSettingsPage(PAGE_VOICE) })
 
         content.addView(sectionHeader(palette, R.string.settings_section_ai))
-        content.addView(buildAiSettings(palette))
+        content.addView(buildActionGroup(palette, R.string.settings_section_ai, R.string.settings_ai_entry_desc) { openSettingsPage(PAGE_AI) })
 
         content.addView(sectionHeader(palette, R.string.settings_section_about))
         content.addView(buildAboutCard(palette))
@@ -233,8 +248,14 @@ class SettingsActivity : Activity() {
             setOnClickListener { finish() }
         }
         bar.addView(back, LinearLayout.LayoutParams(dp(48f).toInt(), dp(44f).toInt()))
+        val detailTitle = when (intent.getStringExtra(EXTRA_PAGE)) {
+            PAGE_LEXICON -> R.string.settings_lexicon_title
+            PAGE_VOICE -> R.string.settings_section_voice_model
+            PAGE_AI -> R.string.settings_section_ai
+            else -> R.string.settings_title
+        }
         val title = TextView(this).apply {
-            text = getString(R.string.settings_title)
+            text = getString(detailTitle)
             textSize = 18f
             setTextColor(palette.panelText)
             typeface = Typeface.DEFAULT_BOLD
@@ -926,7 +947,15 @@ class SettingsActivity : Activity() {
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
 
+    private fun openSettingsPage(page: String) {
+        startActivity(Intent(this, SettingsActivity::class.java).putExtra(EXTRA_PAGE, page))
+    }
+
     private companion object {
+        const val EXTRA_PAGE = "settings_page"
+        const val PAGE_LEXICON = "lexicon"
+        const val PAGE_VOICE = "voice"
+        const val PAGE_AI = "ai"
         const val FALLBACK_VERSION = "0.1.0"
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null

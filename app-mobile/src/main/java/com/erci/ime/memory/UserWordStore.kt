@@ -68,6 +68,14 @@ class UserWordStore(context: Context) {
         return candidates.sortedWith(compareByDescending<String> { counts[it] ?: 0 })
     }
 
+    data class WordUsage(val word: String, val count: Int)
+
+    /** M38 本地记忆页：按真实选择次数降序列出已学高频词，可显示次数但不暴露拼音输入隐私。 */
+    @Synchronized
+    fun rankedWords(limit: Int = 100): List<WordUsage> =
+        readCounts().entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(limit.coerceAtLeast(0)).map { WordUsage(it.key, it.value) }
+
     /** 只读次数快照，供分层排序在精确整词组内部做个人优先，绝不允许跨组插队。 */
     @Synchronized fun usageCounts(): Map<String, Int> = readCounts()
 

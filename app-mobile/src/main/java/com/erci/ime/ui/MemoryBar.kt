@@ -148,8 +148,12 @@ class MemoryBar(context: Context) : LinearLayout(context) {
         val v = r.value
         return when (r.kind) {
             "password" -> "····"
-            "phone", "landline" -> "····" + v.takeLast(4)
-            "id" -> v.take(3) + "…" + v.takeLast(2)
+            // M38：用户主动搜到的电话/座机/账号在回忆条展示完整值供确认点选；自动保存提示仍掩码。
+            "phone", "landline", "account", "id" -> if (!savedMode) v else when (r.kind) {
+                "phone", "landline" -> "····" + v.takeLast(4)
+                "id" -> v.take(3) + "…" + v.takeLast(2)
+                else -> if (v.length <= 4) "····" else v.take(2) + "…" + v.takeLast(2)
+            }
             else -> if (v.length <= 4) "····" else v.take(2) + "…" + v.takeLast(2)
         }
     }

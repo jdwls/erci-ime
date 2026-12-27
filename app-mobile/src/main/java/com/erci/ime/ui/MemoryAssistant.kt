@@ -144,10 +144,12 @@ class MemoryAssistant(
         val query = token.takeLast(12)
         if (query.length >= 2) {
             val all = vault.load()
-            val matches = all.filter { matches(it, query) }.takeLast(3).reversed()
+            // M38：高置信号码/账号既可按标签关键词，也可输入号码中连续片段（如 17342）直接唤起完整记录。
+            // 前缀匹配优先，其次后缀/中间；密码永不参与数值片段回忆。
+            val matches = all.filter { matches(it, query) }.sortedWith(compareByDescending<MemoryRecord> { matchScore(it, query) }.thenByDescending { it.id }).take(3)
             if (matches.isNotEmpty()) {
                 showingFieldFill = false
-                replaceLenForPick = matchedKeywordLength(matches.first(), query)
+                replaceLenForPick = matchedQueryLength(matches.first(), query)
                 bar.showMatches(matches)
                 return
             }
@@ -168,10 +170,30 @@ class MemoryAssistant(
     private fun matches(r: MemoryRecord, q: String): Boolean {
         val label = r.label
         if (label.length >= 2 && (q.endsWith(label) || label.endsWith(q))) return true
-        return MemoryVault.kindName(r.kind).let { it != label && it.length >= 2 && (q.endsWith(it) || it.endsWith(q)) }
+        if (MemoryVault.kindName(r.kind).let { it != label && it.length >= 2 && (q.endsWith(it) || it.endsWith(q)) }) return true
+        return numericMatch(r, q)
     }
 
-    private fun matchedKeywordLength(r: MemoryRecord, q: String): Int {
+    private fun numericMatch(r: MemoryRecord, q: String): Boolean {
+        if (r.kind == "password" || r.kind !in RECALLABLE_DIGIT_KINDS) return false
+        if (q.length !in 3..32 || !q.all { it.isDigit() }) return false
+        val value = r.value.filter { it.isDigit() }
+        return value.length >= q.length && value.contains(q)
+    }
+
+    private fun matchScore(r: MemoryRecord, q: String): Int {
+        if (!numericMatch(r, q)) return if (q.endsWith(r.label) && r.label.length >= 2) 10 else 1
+        val value = r.value.filter { it.isDigit() }
+        return when {
+            value.startsWith(q) -> 100 + q.length
+            value.endsWith(q) -> 60 + q.length
+            else -> 30 + q.length
+        }
+    }
+
+    /** 关键词后缀替换关键词本身；数值片段回忆替换整个已输入数字串，随后上屏完整记忆值。 */
+    private fun matchedQueryLength(r: MemoryRecord, q: String): Int {
+        if (numericMatch(r, q)) return q.length
         val labels = listOf(r.label, MemoryVault.kindName(r.kind)).filter { it.length >= 2 }
         var best = q.length
         for (l in labels) if (q.endsWith(l)) best = maxOf(best, l.length)
@@ -196,6 +218,10 @@ class MemoryAssistant(
     private fun String.isAccountHint(): Boolean = contains("账号") || contains("帐号") || contains("账户") || contains("用户名") || contains("邮箱") || contains("account") || contains("user") || contains("email")
     private fun String.isPasswordHint(): Boolean = contains("密码") || contains("口令") || contains("password")
     private fun secureAccount(type: Int): Boolean = isPassword(type)
+    private companion object {
+        val RECALLABLE_DIGIT_KINDS = setOf("phone", "landline", "id", "account")
+    }
+
     private fun isPassword(type: Int): Boolean {
         val cls = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION

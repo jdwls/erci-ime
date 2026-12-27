@@ -67,6 +67,9 @@
     <string name="settings_section_lexicon">词库</string>
     <string name="settings_section_voice_model">语音转文字模型</string>
     <string name="settings_voice_model_title">Paraformer-zh · int8 ORT（FunASR）</string>
+    <string name="settings_voice_model_entry_desc">查看本地语音模型、大小与运行状态</string>
+    <string name="settings_lexicon_entry_desc">查看中英文词条数量与真实候选预览</string>
+    <string name="settings_ai_entry_desc">配置兼容接口、语言模型名称与可选API Key</string>
     <string name="settings_voice_model_version">模型版本 2025-10-07 导出 · 设备端 CPU 离线推理</string>
     <string name="settings_voice_model_languages">FunASR 中文主力模型，面向普通话识别；当前输出汉字数字，标点可能少于原模型。</string>
     <string name="settings_voice_model_ready">模型文件已在本机，语音输入时校验并加载</string>

@@ -94,18 +94,21 @@ class CandidateBar(context: Context) : FrameLayout(context) {
 
         // ---------------------------------------------------------- 输入态：预编辑 + 候选
         composingArea = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }
         preeditView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            // M37：输入串与联想候选在同一行、同一字号/字重/垂直中心，不再上小下大。
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            letterSpacing = 0.045f
+            letterSpacing = 0f
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(26), 0, dp(12), 0)
+            setPadding(dp(22), 0, dp(8), 0)
             includeFontPadding = false
-            isSingleLine = true
-            // 中性小号预编辑，不要旧式输入法的下划线；候选才是这一行唯一的视觉重点。
+            maxLines = 1
+            maxWidth = dp(156)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             visibility = View.GONE
         }
         scroller = HorizontalScrollView(context).apply {
@@ -152,9 +155,9 @@ class CandidateBar(context: Context) : FrameLayout(context) {
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
         scroller.addView(row, frameRow)
-        composingArea.addView(preeditView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18)))
+        composingArea.addView(preeditView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val bottomLine = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 marginEnd = dp(40)
             })
@@ -222,7 +225,8 @@ class CandidateBar(context: Context) : FrameLayout(context) {
     /** 只负责把一组词画成候选胶囊；不改变拼音/英文/手写的归属状态。 */
     private fun renderWords(words: List<String>, onPick: (String) -> Unit, animate: Boolean) {
         row.removeAllViews()
-        val size = if (words.size > 1) 18f else 20f
+        // M37：所有普通/联想候选统一字号，与同一行的输入串一致，不再单候选突然变大。
+        val size = 18f
         words.forEachIndexed { index, word ->
             val selected = index == 0
             val tv = TextView(context).apply {
@@ -239,7 +243,7 @@ class CandidateBar(context: Context) : FrameLayout(context) {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     dp(36),
-                ).apply { marginEnd = dp(4) }
+                ).apply { marginEnd = dp(4); gravity = Gravity.CENTER_VERTICAL }
                 val base: GradientDrawable = if (selected) {
                     GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,
@@ -321,10 +325,10 @@ class CandidateBar(context: Context) : FrameLayout(context) {
         val showPreedit = hasHandwriting || capture != null || p != null
         preeditView.visibility = if (showPreedit) View.VISIBLE else View.GONE
         preeditView.setTextColor(palette.candidateSecondary)
-        // 预编辑最多一行，中性小字，避免抢占候选的主次层级。
+        // M37：输入串占同一行左侧，隐藏时宽度为0；高度跟随候选栏，字号与候选完全一致。
         preeditView.layoutParams = LinearLayout.LayoutParams(
+            if (showPreedit) ViewGroup.LayoutParams.WRAP_CONTENT else dp(0),
             ViewGroup.LayoutParams.MATCH_PARENT,
-            if (showPreedit) dp(18) else dp(0),
         )
         if (handWords.isNotEmpty() || (!hasHandwriting && hasNormalWords)) {
             scroller.visibility = View.VISIBLE
