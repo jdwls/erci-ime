@@ -71,7 +71,8 @@ struct PairingApp {
     error: Option<String>,
     status: Arc<Mutex<String>>,
     node: Option<Arc<AccountLinkNode>>,
-    history: Arc<Mutex<Vec<String>>>,
+    history: Arc<Mutex<Vec<crate::history::HistoryRecord>>>,
+    history_note: String,
     send_text: String,
     send_file: String,
     clip_status: Arc<Mutex<String>>,
@@ -100,7 +101,7 @@ impl PairingApp {
         let tray=make_tray();
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
-            history: Arc::new(Mutex::new(Vec::new())),
+            history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto,
             last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
@@ -119,6 +120,13 @@ impl PairingApp {
         let event_clip = self.clip_status.clone();
         let event_received = self.received.clone();
         let event_history = self.history.clone();
+        let history_key=crate::account::derive_key(&self.account,&self.password);
+        let history_ready=Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let history_ready_event=history_ready.clone();
+        match crate::history::load_from(&crate::history::default_history_path(),&history_key){
+            Ok(records)=> { self.history_note=if records.is_empty(){"尚无历史；首次成功配对后开始加密记录事件".into()}else{format!("已解密恢复 {} 条事件记录",records.len())}; if let Ok(mut h)=self.history.lock(){*h=records;} },
+            Err(e)=> { self.history_note=e; if let Ok(mut h)=self.history.lock(){h.clear();} },
+        }
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
         let creds = Credentials::new(&self.account, &self.password);
         let incoming_dir = if self.download_dir.trim().is_empty() { crate::prefs::default_download_dir() } else { std::path::PathBuf::from(self.download_dir.trim()) };
@@ -126,7 +134,7 @@ impl PairingApp {
             Arc::new(move |event| {
                 let text = match event {
                     Event::Listening { .. } => "正在同一局域网寻找同一账号的设备…".to_string(),
-                    Event::Paired(p) => format!("已配对：{}（{}）", p.name, p.platform),
+                    Event::Paired(p) => { history_ready_event.store(true,std::sync::atomic::Ordering::SeqCst); format!("已配对：{}（{}）", p.name, p.platform) },
                     Event::Clipboard { from_id: _, text } => { if let Ok(mut r)=event_received.lock(){*r=text;} if let Ok(mut c)=event_clip.lock(){*c="已安全收到对方发送的文字（AES-256-GCM 认证通过）".into();} "已配对，对方发来加密文字".into() },
                     Event::ClipboardSent { peers } => { if let Ok(mut c)=event_clip.lock(){*c=format!("已加密发送给 {peers} 台在线设备");} "已配对，加密文字已发送".into() },
                     Event::FileOffer { from_id, transfer_id: _, name, size } => format!("文件传输请求：{name}（{}），来自 {}", human_bytes(size), if from_id.len()>8{&from_id[..8]}else{&from_id}),
@@ -138,8 +146,15 @@ impl PairingApp {
                     Event::Disconnected(_) => "对方已断开，继续自动寻找设备…".into(),
                     Event::Error(msg) => format!("网络提示：{msg}"),
                 };
-                // 运行记录仅保存在本进程内存，不把文字/文件名写日志或磁盘。
-                if let Ok(mut h)=event_history.lock() { h.push(text.clone()); if h.len()>200 { let n=h.len()-200; h.drain(..n); } }
+                // M10：仅事件摘要加密落盘（不含剪贴板明文）；未成功配对前不写磁盘，避免错密码覆盖历史。
+                let kind=if text.starts_with("已配对："){"paired"}else if text.contains("加密文字")||text.contains("加密发送"){"clipboard"}else if text.contains("传输")||text.contains("文件"){"file"}else if text.contains("认证"){"auth"}else if text.contains("断开"){"disconnect"}else{"network"};
+                if let Ok(mut h)=event_history.lock() {
+                    let seq=h.last().map(|r|r.seq).unwrap_or(0)+1;
+                    h.push(crate::history::HistoryRecord{seq,kind:kind.into(),summary:text.clone()}); if h.len()>200 { let n=h.len()-200; h.drain(..n); }
+                    if history_ready_event.load(std::sync::atomic::Ordering::SeqCst) && !text.starts_with("正在传输") {
+                        let _=crate::history::save_to(&crate::history::default_history_path(),&history_key,&h);
+                    }
+                }
                 if let Ok(mut s) = event_status.lock() { *s = text; }
             })).map(|n| n.with_download_dir(incoming_dir.clone()));
         match node {
@@ -331,10 +346,11 @@ impl eframe::App for PairingApp {
                 if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(8.0);
                 let history=self.history.lock().map(|h|h.clone()).unwrap_or_default();
-                egui::CollapsingHeader::new(format!("运行记录（本次内存 {} 条，不写日志/不落盘）",history.len())).default_open(false).show(ui,|ui|{
+                ui.label(RichText::new(format!("加密事件历史：{}（仅事件元数据，不含剪贴板明文；账号密码派生密钥）",self.history_note)).size(11.5).color(Color32::from_rgb(100,112,130)));
+                egui::CollapsingHeader::new(format!("运行记录（{} 条，本机 AES-256-GCM 加密保存）",history.len())).default_open(false).show(ui,|ui|{
                     if history.is_empty(){ui.label(RichText::new("还没有运行记录").size(12.0).color(Color32::from_rgb(100,112,130)));}
-                    egui::ScrollArea::vertical().max_height(160.0).stick_to_bottom(true).show(ui,|ui|{
-                        for (i,line) in history.iter().enumerate(){ui.label(RichText::new(format!("{:03}  {}",i+1,line)).size(12.0).color(Color32::from_rgb(70,82,100)));}
+                    egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).show(ui,|ui|{
+                        for r in history.iter(){ui.label(RichText::new(format!("{:03} [{}] {}",r.seq,r.kind,r.summary)).size(12.0).color(Color32::from_rgb(70,82,100)));}
                     });
                 });
             });
