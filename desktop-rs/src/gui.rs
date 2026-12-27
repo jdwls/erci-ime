@@ -70,7 +70,8 @@ struct PairingApp {
     password: String,
     error: Option<String>,
     status: Arc<Mutex<String>>,
-    node: Option<AccountLinkNode>,
+    node: Option<Arc<AccountLinkNode>>,
+    history: Arc<Mutex<Vec<String>>>,
     send_text: String,
     send_file: String,
     clip_status: Arc<Mutex<String>>,
@@ -99,6 +100,7 @@ impl PairingApp {
         let tray=make_tray();
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
+            history: Arc::new(Mutex::new(Vec::new())),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto,
             last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
@@ -116,6 +118,7 @@ impl PairingApp {
         let event_status = status.clone();
         let event_clip = self.clip_status.clone();
         let event_received = self.received.clone();
+        let event_history = self.history.clone();
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
         let creds = Credentials::new(&self.account, &self.password);
         let incoming_dir = if self.download_dir.trim().is_empty() { crate::prefs::default_download_dir() } else { std::path::PathBuf::from(self.download_dir.trim()) };
@@ -135,11 +138,13 @@ impl PairingApp {
                     Event::Disconnected(_) => "对方已断开，继续自动寻找设备…".into(),
                     Event::Error(msg) => format!("网络提示：{msg}"),
                 };
+                // 运行记录仅保存在本进程内存，不把文字/文件名写日志或磁盘。
+                if let Ok(mut h)=event_history.lock() { h.push(text.clone()); if h.len()>200 { let n=h.len()-200; h.drain(..n); } }
                 if let Ok(mut s) = event_status.lock() { *s = text; }
             })).map(|n| n.with_download_dir(incoming_dir.clone()));
         match node {
             Ok(n) => match n.start() {
-                Ok(()) => { self.node = Some(n); self.password.clear(); if let Ok(mut s)=status.lock(){*s="正在同一局域网寻找同一账号的设备…".into();} }
+                Ok(()) => { self.node = Some(Arc::new(n)); self.password.clear(); if let Ok(mut s)=status.lock(){*s="正在同一局域网寻找同一账号的设备…".into();} }
                 Err(e) => { n.stop(); self.error=Some(e); }
             },
             Err(e) => self.error = Some(e),
@@ -156,6 +161,18 @@ impl PairingApp {
     /// 托盘回调在UI线程外执行；这里只消费它设置的退出请求，确保正常关窗/释放。
     fn poll_tray(&mut self) {
         if TRAY_EXIT_REQUESTED.swap(false,Ordering::SeqCst) { self.allow_exit=true; self.stop(); }
+    }
+
+    fn queue_files(&self, paths:Vec<std::path::PathBuf>) {
+        let Some(node)=self.node.as_ref().map(Arc::clone) else {return;};
+        let status=self.status.clone();
+        if let Ok(mut s)=status.lock(){*s=format!("准备加密发送 {} 个文件…",paths.len());}
+        // 传输含等待确认/分块加密，放到后台线程避免冻结egui输入与托盘。
+        let _=std::thread::Builder::new().name("erci-file-send-ui".into()).spawn(move||{
+            for path in paths {
+                if let Err(e)=node.send_file(&path){ if let Ok(mut s)=status.lock(){*s=format!("文件发送失败（{}）：{e}",path.display());} }
+            }
+        });
     }
 
     fn persist_preferences(&mut self) {
@@ -209,8 +226,16 @@ impl eframe::App for PairingApp {
             if let Ok(mut s)=self.status.lock(){*s="已唤起现有 Rust 实例；同一时间只运行一个桌面窗口".into();}
         }
         self.pump_system_clipboard();
+        // R8：支持把Windows文件拖入窗口发送（多文件依次），文件选择对话框仍可作为后续增强。
+        let dropped:Vec<std::path::PathBuf>=ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f|f.path.clone()).filter(|p|p.is_file()).collect());
+        if !dropped.is_empty() {
+            self.send_file=dropped.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("; ");
+            self.queue_files(dropped);
+        }
         ctx.request_repaint_after(Duration::from_millis(300));
         egui::CentralPanel::default().show(ctx, |ui| {
+            // 内容较长（文件/设置/记录）时允许竖向滚动，小屏不裁掉底部操作。
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
@@ -260,6 +285,13 @@ impl eframe::App for PairingApp {
                     self.persist_preferences();
                 }
                 ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(Color32::from_rgb(8,117,108)));
+                if let Some(node)=self.node.as_ref() {
+                    let peers=node.peers_snapshot();
+                    if peers.is_empty() { ui.label(RichText::new("在线已认证设备：暂无（仍在自动发现）").size(12.0).color(Color32::from_rgb(100,112,130))); }
+                    else { ui.label(RichText::new(format!("在线已认证设备（{}）",peers.len())).size(12.5).strong().color(Color32::from_rgb(20,32,51)));
+                        for p in peers.iter().take(6) { ui.label(RichText::new(format!("● {} · {} · ID {}",p.name,p.platform,p.device_id.chars().take(8).collect::<String>())).size(12.0).color(Color32::from_rgb(8,117,108))); }
+                    }
+                }
                 if self.clipboard.is_none() { ui.label(RichText::new("当前环境无法打开系统剪贴板，将只保留窗口内文字发送/接收。").size(12.0).color(Color32::from_rgb(153,91,0))); }
                 let can_send=self.node.as_ref().map(|n|n.peer_count()>0).unwrap_or(false);
                 ui.add_enabled(can_send, egui::TextEdit::multiline(&mut self.send_text).hint_text("先与另一台 Rust 端配对，再输入要加密发送的文字").desired_rows(2).desired_width(f32::INFINITY));
@@ -280,13 +312,14 @@ impl eframe::App for PairingApp {
                 ui.add_space(6.0);
                 ui.label(RichText::new("加密文件传输（1 MiB分块 / SHA-256校验）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
                 ui.label(RichText::new(format!("接收目录：{}（重名自动编号；断线保留已完成分块的隐藏临时文件，重发同一文件按已确认偏移续传，最终SHA-256校验）",self.download_dir.trim())).size(11.5).color(Color32::from_rgb(100,112,130)));
-                ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，例如 C:\\Users\\你\\Documents\\报告.pdf").desired_width(f32::INFINITY));
-                if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
-                    let path=std::path::Path::new(self.send_file.trim()).to_path_buf();
-                    if let Some(n)=self.node.as_ref() {
-                        match n.send_file(&path) { Ok((_,_,_))=>{}, Err(e)=>{if let Ok(mut s)=self.status.lock(){*s=format!("文件发送失败：{e}");}} }
-                    }
+                ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，也可直接把文件拖入窗口").desired_width(f32::INFINITY));
+                if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件（后台不阻塞）").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
+                    let paths=self.send_file.split(';').map(str::trim).filter(|s|!s.is_empty()).map(std::path::PathBuf::from).collect::<Vec<_>>();
+                    if paths.is_empty(){if let Ok(mut s)=self.status.lock(){*s="请输入文件路径或拖入文件".into();}}
+                    else {self.queue_files(paths);}
                 }
+                let hovering=ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+                if hovering { ui.label(RichText::new("松开鼠标即可加密发送拖入的文件").size(13.0).strong().color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(10.0); ui.separator(); ui.add_space(6.0);
                 ui.label(RichText::new("本机设置（不保存账号、密码或剪贴板内容）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
                 ui.label(RichText::new(format!("配置文件：{}",crate::prefs::default_path().display())).size(11.5).color(Color32::from_rgb(100,112,130)));
@@ -296,12 +329,21 @@ impl eframe::App for PairingApp {
                     if ui.button("保存目录").clicked(){ self.persist_preferences(); if !self.running(){ if let Ok(mut c)=self.clip_status.lock(){*c="接收目录已保存，下次开始自动配对时生效".into();} } }
                 });
                 if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
+                ui.add_space(8.0);
+                let history=self.history.lock().map(|h|h.clone()).unwrap_or_default();
+                egui::CollapsingHeader::new(format!("运行记录（本次内存 {} 条，不写日志/不落盘）",history.len())).default_open(false).show(ui,|ui|{
+                    if history.is_empty(){ui.label(RichText::new("还没有运行记录").size(12.0).color(Color32::from_rgb(100,112,130)));}
+                    egui::ScrollArea::vertical().max_height(160.0).stick_to_bottom(true).show(ui,|ui|{
+                        for (i,line) in history.iter().enumerate(){ui.label(RichText::new(format!("{:03}  {}",i+1,line)).size(12.0).color(Color32::from_rgb(70,82,100)));}
+                    });
+                });
             });
             ui.add_space(14.0);
             egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
                 ui.label(RichText::new("Rust 迁移进度").size(14.0).strong().color(Color32::from_rgb(0, 102, 214)));
-                ui.label(RichText::new("● 已迁移：账号密码自动发现、PBKDF2/HMAC 双向认证、原生图形启动窗口\n○ 尚待迁移：剪贴板同步、加密文件传输、托盘与完整设置；当前请继续用 Kotlin 版完成这些业务").size(12.5).color(Color32::from_rgb(65, 82, 108)));
+                ui.label(RichText::new("● 当前Rust预览：账号密码自动配对、AES-256-GCM加密文字/系统剪贴板桥、加密文件传输/续传、单实例、托盘驻留与本机偏好\n○ 尚未对等：旧Kotlin v1协议互通、完整历史加密落盘、文件选择器、托盘菜单自动点击验收、安装器。旧Kotlin桌面端保留可用").size(12.5).color(Color32::from_rgb(65, 82, 108)));
             });
+            }); // ScrollArea
         });
     }
 }
