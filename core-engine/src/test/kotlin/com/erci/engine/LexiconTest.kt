@@ -231,6 +231,24 @@ class LexiconTest {
     }
 
     @Test
+    fun `exact full pinyin ranks before longer prefix words`() {
+        val lex = Lexicon.load(
+            build(
+                listOf(
+                    // lex builder 要求记录按 pinyin 升序；故意让更长词的 freq 远高于精确单字。
+                    Entry("入", "ru", 90),
+                    Entry("如", "ru", 100),
+                    Entry("如果", "ruguo", 999_999),
+                    Entry("如何", "ruhe", 500_000),
+                    Entry("长词", "ruru", 800_000),
+                )
+            )
+        )
+        assertEquals(listOf("如", "入", "如果", "长词", "如何"), lex.lookup("ru").map { it.word })
+        assertEquals(listOf("如", "入", "如果"), lex.lookup("RU", 3).map { it.word })
+    }
+
+    @Test
     fun `mini fixture parses and answers expected queries`() {
         val lex = javaClass.getResourceAsStream("/mini.bin")
             ?: error("test resource /mini.bin is missing; run tools/make_mini_lexicon.py")
@@ -243,9 +261,14 @@ class LexiconTest {
         assertTrue(loaded.lookup("lv").any { it.word == "绿" })
         assertTrue(loaded.lookup("zhong").any { it.word == "中" })
 
-        // 结果顺序：freq 降序、同频 word 升序；且不超过默认 30 条。
+        // M33：精确整词先于更长前缀词；每组内部 freq 降序、同频 word 升序；且不超过默认 30 条。
         val ni = loaded.lookup("ni")
-        assertEquals(ni.sortedWith(compareByDescending<Entry> { it.freq }.thenBy { it.word }), ni)
+        val exactNi = ni.filter { it.pinyin == "ni" }
+        val longerNi = ni.filter { it.pinyin != "ni" }
+        assertTrue(exactNi.isNotEmpty())
+        assertTrue(ni.take(exactNi.size) == exactNi, "精确 ni 候选必须全部排在更长前缀之前")
+        assertEquals(exactNi.sortedWith(compareByDescending<Entry> { it.freq }.thenBy { it.word }), exactNi)
+        assertEquals(longerNi.sortedWith(compareByDescending<Entry> { it.freq }.thenBy { it.word }), longerNi)
         assertTrue(ni.size <= 30)
 
         // 大写/非法字符前缀等价于过滤后的前缀。

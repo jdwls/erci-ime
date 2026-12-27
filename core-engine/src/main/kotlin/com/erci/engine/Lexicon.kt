@@ -46,7 +46,11 @@ class Lexicon private constructor(
             i++
         }
 
-        found.sortWith(compareByDescending<Entry> { it.freq }.thenBy { it.word })
+        // M33：完整拼音精确命中的整词优先于同前缀的更长词（ru → 如、入 先于 如果、如何）。
+        // 两组内部仍按原词频降序、同频词升序，保持稳定且只读二分数据布局不变。
+        found.sortWith(
+            compareByDescending<Entry> { it.pinyin == p }.thenByDescending { it.freq }.thenBy { it.word }
+        )
 
         val result = ArrayList<Entry>(minOf(limit, found.size))
         // 同词去重：保留排序后首次出现（freq 最高）的那条；同词记录未必相邻，必须用集合。
