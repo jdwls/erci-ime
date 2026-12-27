@@ -43,6 +43,13 @@ class AccountLinkService : Service() {
         fun transferPercent(): Int = filePercent
         fun isTransferring(): Boolean = fileTransferring
         fun cancelFileSend() { node?.cancelFileSend() }
+        fun isAutoClipboardEnabled(): Boolean = autoClipboard
+        /** 仅控制自动监听/自动回放；手动发送、加密历史与文件传输不受影响。偏好只保存布尔值。 */
+        fun setAutoClipboardEnabled(enabled: Boolean) {
+            autoClipboard = enabled
+            getSharedPreferences("erci_account_link", MODE_PRIVATE).edit().putBoolean("auto_clipboard", enabled).apply()
+            if (!enabled) stopClipboardListening() else if (node != null) main.post { startClipboardListening() }
+        }
     }
 
     @Volatile private var status = "尚未开启"
@@ -51,6 +58,7 @@ class AccountLinkService : Service() {
     @Volatile private var filePercent = -1
     @Volatile private var fileTransferring = false
     @Volatile private var node: AccountLinkNode? = null
+    @Volatile private var autoClipboard = true
     private val binder = LocalBinder()
     /** PBKDF2 120k 在主线程会触发 ANR：后台单线程创建，代次保证最后一次启动请求获胜。 */
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "erci-account-link-service").apply { isDaemon = true } }
@@ -61,6 +69,11 @@ class AccountLinkService : Service() {
     /** 加密回声抑制：仅保存最近写入/读到文本的SHA-256，不保存明文。 */
     @Volatile private var lastClipboardDigest: String? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { onClipboardChanged() }
+
+    override fun onCreate() {
+        super.onCreate()
+        autoClipboard = getSharedPreferences("erci_account_link", MODE_PRIVATE).getBoolean("auto_clipboard", true)
+    }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
@@ -118,7 +131,7 @@ class AccountLinkService : Service() {
             if (outcome.isSuccess) runCatching { history = AccountLinkHistory(java.io.File(filesDir, "erci-link-history.bin").toPath(), created.historyKey()) }
                 .onFailure { history = null; status += " · 历史暂不可用：${it.javaClass.simpleName}" }
             updateNotification(status)
-            if (outcome.isSuccess) main.post { startClipboardListening() }
+            if (outcome.isSuccess && autoClipboard) main.post { startClipboardListening() }
         }
         return START_NOT_STICKY
     }
@@ -132,8 +145,9 @@ class AccountLinkService : Service() {
             is AccountLinkEvent.Error -> "网络提示：${event.message}"
             is AccountLinkEvent.Clipboard -> {
                 lastReceived = event.text
-                writeSystemClipboard(event.text)
-                "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；已自动回放到剪贴板"
+                val replay = autoClipboard
+                if (replay) writeSystemClipboard(event.text)
+                "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；" + if (replay) "已自动回放到剪贴板" else "自动同步已关闭，未写入剪贴板"
             }
             is AccountLinkEvent.FileProgress -> { filePercent = if (event.total > 0) ((event.received * 100) / event.total).toInt().coerceIn(0, 100) else 0; fileTransferring = event.received < event.total; "正在传输 ${event.name}：${event.received}/${event.total} 字节（$filePercent%）" }
             is AccountLinkEvent.FileReceived -> { fileTransferring = false; filePercent = 100; "文件已接收并校验：${event.name}（${event.bytes} 字节）" }
@@ -156,7 +170,7 @@ class AccountLinkService : Service() {
         .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
     private fun startClipboardListening() {
-        if (clipboardListening) return
+        if (!autoClipboard || clipboardListening) return
         val cm = getSystemService(ClipboardManager::class.java) ?: return
         clipboard = cm; cm.addPrimaryClipChangedListener(clipListener); clipboardListening = true
     }
@@ -169,6 +183,7 @@ class AccountLinkService : Service() {
 
     /** 默认输入法的UID可读取后台剪贴板；只发送非敏感、单条纯文本，敏感标记内容丢弃。 */
     private fun onClipboardChanged() {
+        if (!autoClipboard) return
         val cm = clipboard ?: return
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
         val desc = clip.description
@@ -179,6 +194,7 @@ class AccountLinkService : Service() {
         val d = digest(text)
         if (d == lastClipboardDigest) { lastClipboardDigest = null; return }
         worker.execute {
+            if (!autoClipboard) return@execute
             val current = node ?: return@execute
             if (current.peerCount == 0) return@execute
             val sent = runCatching { current.sendClipboard(text) }
@@ -193,7 +209,7 @@ class AccountLinkService : Service() {
     private fun writeSystemClipboard(text: String) {
         if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > 65536) return
         lastClipboardDigest = digest(text)
-        main.post { runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText("ErciLink", text)) } }
+        main.post { if (autoClipboard) runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText("ErciLink", text)) } }
     }
 
     private fun stopPairing() {

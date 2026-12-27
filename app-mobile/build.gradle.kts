@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // M42 起每次发布同步递增：versionName 为对外语义版本，versionCode 单调整数。
-        versionCode = 1055
-        versionName = "0.1.55"
+        versionCode = 1056
+        versionName = "0.1.56"
     }
 
     /**

@@ -16,6 +16,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.LinearLayout
@@ -40,6 +41,7 @@ class AccountLinkActivity : Activity() {
     private lateinit var historyHost: LinearLayout
     private lateinit var transferBar: ProgressBar
     private lateinit var cancelTransfer: TextView
+    private lateinit var autoClipboard: CheckBox
     private var historySignature: String? = null
     private var binder: AccountLinkService.LocalBinder? = null
     private var bound = false
@@ -141,13 +143,30 @@ class AccountLinkActivity : Activity() {
             addView(transferBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(12) })
             cancelTransfer = primaryButton("取消当前文件发送").apply { visibility = View.GONE; setOnClickListener { binder?.cancelFileSend(); status.text = "正在取消…已发送的整块保留供续传" } }
             addView(cancelTransfer)
+            autoClipboard = CheckBox(this@AccountLinkActivity).apply {
+                text = "自动同步剪贴板文字（仅非敏感单条文本）"; textSize = 13.5f; setTextColor(palette.panelText); setPadding(0, dp(6), 0, 0)
+                isChecked = true
+                setOnCheckedChangeListener { _, checked -> binder?.setAutoClipboardEnabled(checked) }
+            }
+            addView(autoClipboard)
             addView(TextView(this@AccountLinkActivity).apply {
-                text = "安全说明：密码只保留在内存中用于本机 PBKDF2 派生，不上传、不写入设置或日志；账号与密码错误均不会建立配对。请使用仅本互联使用的密码，长度至少8位。当前阶段支持认证配对、在线状态及AES-256-GCM加密文字；文件传输和历史记录尚未接入此账号通道。"
+                text = "安全说明：密码只用于本机派生密钥，不上传、不写入设置或日志。当前支持账号认证、加密文字/文件、传输进度与取消、加密历史回放。关闭自动同步后不会自动发送本机剪贴板，也不会把来文写入系统剪贴板；手动发送和文件传输仍可用。"
                 textSize = 12.5f; setTextColor(palette.panelSecondary); setPadding(0, dp(12), 0, 0); setLineSpacing(dpF(3f), 1f)
             })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(TextView(this).apply { text = "加密历史（本地回放）"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary); setPadding(dp(6), dp(24), 0, dp(10)) })
-        content.addView(card().apply { historyHost = LinearLayout(this@AccountLinkActivity).apply { orientation = LinearLayout.VERTICAL }; addView(historyHost) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(card().apply {
+            historyHost = LinearLayout(this@AccountLinkActivity).apply { orientation = LinearLayout.VERTICAL }; addView(historyHost)
+            addView(primaryButton("清空加密历史").apply { setOnClickListener {
+                val service = binder
+                if (service == null) {
+                    this@AccountLinkActivity.error.text = "服务尚未连接，请稍后重试"; this@AccountLinkActivity.error.visibility = View.VISIBLE
+                } else {
+                    service.clearHistory(); historySignature = null; tick()
+                    this@AccountLinkActivity.error.text = "已清空本机加密历史"; this@AccountLinkActivity.error.setTextColor(palette.accentText); this@AccountLinkActivity.error.visibility = View.VISIBLE
+                }
+            } })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
@@ -171,12 +190,18 @@ class AccountLinkActivity : Activity() {
         status.text = "正在准备文件并计算SHA-256…"
         Thread({
             val result = runCatching {
-                val name = service.contentResolverQueryName(uri) ?: "erci-file"
-                val tmp = java.io.File(cacheDir, "outbound-" + System.nanoTime())
-                contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { output -> input.copyTo(output) } } ?: error("无法读取所选文件")
-                val sent = service.sendFile(tmp)
-                tmp.delete()
-                sent
+                val name = AccountLinkShareActivity.shareFileName(service.contentResolverQueryName(uri))
+                var folder: java.io.File? = null
+                try {
+                    folder = java.io.File(cacheDir, "outbound-" + System.nanoTime()).apply { if (!mkdirs()) error("无法创建发送缓存目录") }
+                    val tmp = java.io.File(folder, name)
+                    contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024); var total = 0L
+                        while (true) { val n = input.read(buffer); if (n < 0) break; total += n; if (total > 4L * 1024 * 1024 * 1024) error("文件超过4GiB"); output.write(buffer, 0, n) }
+                    } } ?: error("无法读取所选文件")
+                    if (tmp.length() <= 0L) error("文件为空")
+                    service.sendFile(tmp)
+                } finally { folder?.deleteRecursively() }
             }
             runOnUiThread {
                 result.fold(
@@ -217,6 +242,7 @@ class AccountLinkActivity : Activity() {
             val received = service.lastReceived()
             status.text = service.statusText() + if (received.isNotEmpty()) "\n最近收到：" + received else ""
             action.text = if (service.isActive()) "停止自动配对" else "开始自动配对"
+            if (::autoClipboard.isInitialized && autoClipboard.isChecked != service.isAutoClipboardEnabled()) autoClipboard.isChecked = service.isAutoClipboardEnabled()
             val transferring = service.isTransferring()
             transferBar.visibility = if (service.transferPercent() >= 0) View.VISIBLE else View.GONE
             transferBar.progress = service.transferPercent().coerceAtLeast(0)

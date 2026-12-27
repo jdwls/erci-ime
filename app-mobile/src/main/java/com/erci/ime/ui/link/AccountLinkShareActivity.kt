@@ -150,24 +150,24 @@ class AccountLinkShareActivity : Activity() {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     }.getOrNull()
 
-    /** 仅保留可安全落盘且符合账号通道限制（UTF-8 ≤ 180字节）的普通文件名。 */
-    internal fun shareFileName(raw: String?): String {
-        var candidate = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
-            .map { if (it in ":*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("")
-        if (candidate.isBlank() || candidate == "." || candidate == "..") candidate = "shared-file.bin"
-        val result = StringBuilder()
-        var bytes = 0
-        for (cp in candidate.codePoints().toArray()) {
-            val part = String(Character.toChars(cp)); val size = part.toByteArray(Charsets.UTF_8).size
-            if (bytes + size > 180) break
-            result.append(part); bytes += size
-        }
-        return result.toString().ifBlank { "shared-file.bin" }
-    }
-
-    private companion object {
-        const val MAX_SHARE_BYTES = 4L * 1024 * 1024 * 1024
+    companion object {
+        private const val MAX_SHARE_BYTES = 4L * 1024 * 1024 * 1024
         const val MAX_SHARE_FILES = 32
+
+        /** 仅保留可安全落盘且符合账号通道限制（UTF-8 ≤ 180字节）的普通文件名。 */
+        fun shareFileName(raw: String?): String {
+            var candidate = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+                .map { if (it in ":*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("")
+            if (candidate.isBlank() || candidate == "." || candidate == "..") candidate = "shared-file.bin"
+            val result = StringBuilder()
+            var bytes = 0
+            for (cp in candidate.codePoints().toArray()) {
+                val part = String(Character.toChars(cp)); val size = part.toByteArray(Charsets.UTF_8).size
+                if (bytes + size > 180) break
+                result.append(part); bytes += size
+            }
+            return result.toString().ifBlank { "shared-file.bin" }
+        }
     }
 
     override fun onDestroy() {
