@@ -92,6 +92,22 @@ class AccountLinkActivity : Activity() {
             action = primaryButton("开始自动配对")
             action.setOnClickListener { toggle() }
             addView(action)
+            addView(fieldLabel("加密文字（仅发送到已配对在线设备）"))
+            val outbound = input("输入要加密发送的纯文本，≤64KiB", false)
+            addView(outbound)
+            val send = primaryButton("加密发送文字")
+            send.setOnClickListener {
+                val text = outbound.text.toString()
+                val service = binder
+                if (service == null || !service.isActive()) {
+                    error.text = "请先开启配对并等待对方在线"; error.visibility = View.VISIBLE; return@setOnClickListener
+                }
+                service.sendClipboard(text).fold(
+                    onSuccess = { count -> outbound.setText(""); error.visibility = View.GONE; status.text = "已加密发送到 $count 台在线设备" },
+                    onFailure = { e -> error.text = e.message ?: "发送失败"; error.visibility = View.VISIBLE }
+                )
+            }
+            addView(send)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
         content.addView(TextView(this).apply {
             text = "当前状态"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary)

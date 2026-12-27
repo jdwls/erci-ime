@@ -67,6 +67,25 @@ class AccountLinkTest {
         } finally { a.stop(); b.stop() }
     }
 
+    @Test fun `authenticated peers exchange AES-GCM clipboard text in both directions`() {
+        val tcpA=freeTcp(); val tcpB=freeTcp(); val udpA=freeUdp(); val udpB=freeUdp()
+        val paired=CountDownLatch(2); val gotByB=CountDownLatch(1); val gotByA=CountDownLatch(1)
+        val seenB=CopyOnWriteArrayList<String>(); val seenA=CopyOnWriteArrayList<String>()
+        val creds=AccountCredentials("clip@example","Clipboard-Password-2026")
+        val a=AccountLinkNode(creds,"桌面","windows","00000000-0000-0000-0000-000000000011",tcpA,udpA,listOf(InetSocketAddress("127.0.0.1",udpB))) { if(it is AccountLinkEvent.Paired)paired.countDown(); if(it is AccountLinkEvent.Clipboard){seenA+=it.text;gotByA.countDown()} }
+        val b=AccountLinkNode(creds,"手机","android","00000000-0000-0000-0000-000000000012",tcpB,udpB,listOf(InetSocketAddress("127.0.0.1",udpA))) { if(it is AccountLinkEvent.Paired)paired.countDown(); if(it is AccountLinkEvent.Clipboard){seenB+=it.text;gotByB.countDown()} }
+        try {
+            assertTrue(a.start().isSuccess); assertTrue(b.start().isSuccess)
+            assertTrue(paired.await(12,TimeUnit.SECONDS))
+            assertEquals(1,a.sendClipboard("来自桌面 AES-GCM ✓ 123"))
+            assertTrue(gotByB.await(5,TimeUnit.SECONDS)); assertEquals(listOf("来自桌面 AES-GCM ✓ 123"),seenB)
+            assertEquals(1,b.sendClipboard("来自手机回传"))
+            assertTrue(gotByA.await(5,TimeUnit.SECONDS)); assertEquals(listOf("来自手机回传"),seenA)
+            assertTrue(runCatching { a.sendClipboard("") }.isFailure)
+            assertTrue(runCatching { a.sendClipboard("x".repeat(65537)) }.isFailure)
+        } finally { a.stop(); b.stop() }
+    }
+
     @Test fun `invalid credentials fail before binding sockets`() {
         val node = AccountLinkNode(AccountCredentials("a", "short"), "x", "android")
         assertTrue(node.start().isFailure)
