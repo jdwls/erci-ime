@@ -18,6 +18,7 @@ import com.erci.link.account.AccountCredentials
 import com.erci.link.account.AccountLinkEvent
 import com.erci.link.account.AccountLinkHistory
 import com.erci.link.account.AccountLinkNode
+import com.erci.link.account.AccountPeer
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,6 +44,14 @@ class AccountLinkService : Service() {
         fun transferPercent(): Int = filePercent
         fun isTransferring(): Boolean = fileTransferring
         fun cancelFileSend() { node?.cancelFileSend() }
+        /** 直达目标：只发送给选中的已认证设备；离线不回退广播。 */
+        fun sendClipboardTo(text: String, targetDeviceId: String): Result<Int> = runCatching {
+            val count = worker.submit(java.util.concurrent.Callable { requireNotNull(node) { "自动配对未开启" }.sendClipboardTo(text, targetDeviceId) }).get(3, java.util.concurrent.TimeUnit.SECONDS)
+            if (count > 0) history?.append(AccountLinkHistory.Record("OUT", "clipboard", "加密文字", text, 0, System.currentTimeMillis()))
+            count
+        }
+        fun sendFileTo(file: java.io.File, targetDeviceId: String): Result<Long> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendFileTo(file, targetDeviceId) }
+        fun shareTargetName(deviceId: String): String? = synchronized(shareTargetLock) { shareTargetPeers[deviceId]?.name }
         fun isAutoClipboardEnabled(): Boolean = autoClipboard
         /** 仅控制自动监听/自动回放；手动发送、加密历史与文件传输不受影响。偏好只保存布尔值。 */
         fun setAutoClipboardEnabled(enabled: Boolean) {
@@ -59,6 +68,8 @@ class AccountLinkService : Service() {
     @Volatile private var fileTransferring = false
     @Volatile private var node: AccountLinkNode? = null
     @Volatile private var autoClipboard = true
+    private val shareTargetLock = Any()
+    private val shareTargetPeers = LinkedHashMap<String, AccountPeer>()
     private val binder = LocalBinder()
     /** PBKDF2 120k 在主线程会触发 ANR：后台单线程创建，代次保证最后一次启动请求获胜。 */
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "erci-account-link-service").apply { isDaemon = true } }
@@ -73,6 +84,8 @@ class AccountLinkService : Service() {
     override fun onCreate() {
         super.onCreate()
         autoClipboard = getSharedPreferences("erci_account_link", MODE_PRIVATE).getBoolean("auto_clipboard", true)
+        // 进程可能被系统回收：旧动态目标没有活跃认证连接，启动先撤回，不把陈旧设备当在线。
+        AccountLinkShareTargets.clear(this)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -111,6 +124,7 @@ class AccountLinkService : Service() {
             return START_NOT_STICKY
         }
         val gen = generation.incrementAndGet()
+        clearShareTargets()
         status = "正在启动加密连接…"
         updateNotification(status)
         worker.execute {
@@ -136,7 +150,27 @@ class AccountLinkService : Service() {
         return START_NOT_STICKY
     }
 
+    /** 在线设备集合和系统快捷方式更新在同一锁内排序，避免并发断开/配对把旧集合最后写回系统。 */
+    private fun updateShareTargets(event: AccountLinkEvent) {
+        synchronized(shareTargetLock) {
+            when (event) {
+                is AccountLinkEvent.Paired -> shareTargetPeers[event.peer.deviceId] = event.peer
+                is AccountLinkEvent.Disconnected -> shareTargetPeers.remove(event.peerId)
+                else -> return
+            }
+            AccountLinkShareTargets.publish(this, shareTargetPeers.values.toList())
+        }
+    }
+
+    private fun clearShareTargets() {
+        synchronized(shareTargetLock) {
+            shareTargetPeers.clear()
+            AccountLinkShareTargets.clear(this)
+        }
+    }
+
     private fun onNodeEvent(event: AccountLinkEvent) {
+        if (event is AccountLinkEvent.Paired || event is AccountLinkEvent.Disconnected) updateShareTargets(event)
         status = when (event) {
             is AccountLinkEvent.Listening -> "正在同一局域网寻找同一账号的设备…"
             is AccountLinkEvent.Paired -> "已配对：${event.peer.name}（${event.peer.platform}） · 在线连接 ${node?.peerCount ?: 0}"
@@ -214,6 +248,7 @@ class AccountLinkService : Service() {
 
     private fun stopPairing() {
         generation.incrementAndGet()
+        clearShareTargets()
         stopClipboardListening()
         node?.stop(); node = null
         status = "已停止自动配对"
@@ -222,6 +257,7 @@ class AccountLinkService : Service() {
     }
 
     override fun onDestroy() {
+        clearShareTargets()
         stopClipboardListening()
         generation.incrementAndGet()
         node?.stop(); node = null

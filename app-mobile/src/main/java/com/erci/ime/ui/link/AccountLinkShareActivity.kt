@@ -56,13 +56,18 @@ class AccountLinkShareActivity : Activity() {
             startActivity(Intent(this, AccountLinkActivity::class.java))
             finish(); return
         }
+        val targetId = AccountLinkShareTargets.targetDeviceId(intent)
+        val targetName = targetId?.let { service.shareTargetName(it) }
+        if (targetId != null && targetName == null) {
+            Toast.makeText(this, "直达设备已离线，未发送到任何设备；请等待上线或从普通分享重新选择", Toast.LENGTH_LONG).show(); finish(); return
+        }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val uris = sharedUris()
         if (uris.isEmpty() && intent.action == Intent.ACTION_SEND && text != null) {
             if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 65536) {
                 Toast.makeText(this, "分享文字为空或超过64KiB", Toast.LENGTH_LONG).show(); finish(); return
             }
-            confirm("发送分享文字？\n${text.take(80)}${if (text.length > 80) "…" else ""}") { sendText(service, text) }
+            confirm("发送分享文字？\n${text.take(80)}${if (text.length > 80) "…" else ""}", targetName) { sendText(service, text, targetId, targetName) }
         } else if (uris.isNotEmpty()) {
             if (uris.size > MAX_SHARE_FILES) {
                 Toast.makeText(this, "一次最多分享 $MAX_SHARE_FILES 个文件，本次选择了 ${uris.size} 个", Toast.LENGTH_LONG).show(); finish(); return
@@ -70,16 +75,16 @@ class AccountLinkShareActivity : Activity() {
             val files = uris.map { SharedFile(it, shareFileName(displayName(it))) }
             val extra = if (text != null) "（随分享附带的文字不发送）\n" else ""
             val listed = files.take(5).joinToString("\n") { "· ${it.name}" } + if (files.size > 5) "\n…另有 ${files.size - 5} 个文件" else ""
-            confirm("${extra}发送 ${files.size} 个文件？\n$listed\n\n将按顺序依次加密发送；某个文件失败不会撤销已发送的文件。") { sendFiles(service, files) }
+            confirm("${extra}发送 ${files.size} 个文件？\n$listed\n\n将按顺序依次加密发送；某个文件失败不会撤销已发送的文件。", targetName) { sendFiles(service, files, targetId, targetName) }
         } else {
             Toast.makeText(this, "这次分享没有可发送的文字或文件", Toast.LENGTH_SHORT).show(); finish()
         }
     }
 
-    private fun confirm(message: String, action: () -> Unit) {
+    private fun confirm(message: String, targetName: String? = null, action: () -> Unit) {
         if (isFinishing) return
         AlertDialog.Builder(this)
-            .setTitle("加密发送到已连接设备")
+            .setTitle(if (targetName != null) "加密发送到 $targetName" else "加密发送到已连接设备")
             .setMessage(message)
             .setNegativeButton("取消") { _, _ -> finish() }
             .setPositiveButton("加密发送") { _, _ -> action() }
@@ -87,18 +92,18 @@ class AccountLinkShareActivity : Activity() {
             .show()
     }
 
-    private fun sendText(service: AccountLinkService.LocalBinder, text: String) {
+    private fun sendText(service: AccountLinkService.LocalBinder, text: String, targetId: String?, targetName: String?) {
         sending = true
-        Toast.makeText(this, "正在加密发送分享文字…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (targetName != null) "正在加密发送到 $targetName…" else "正在加密发送分享文字…", Toast.LENGTH_SHORT).show()
         Thread({
-            val result = service.sendClipboard(text)
-            runOnUiThread { if (!isDestroyed) Toast.makeText(this, result.fold({ "已加密发送到 $it 台在线设备" }, { "分享发送失败：${it.message ?: "未知错误"}" }), Toast.LENGTH_LONG).show(); finish() }
+            val result = if (targetId != null) service.sendClipboardTo(text, targetId) else service.sendClipboard(text)
+            runOnUiThread { if (!isDestroyed) Toast.makeText(this, result.fold({ if (targetName != null) "已加密发送到 $targetName" else "已加密发送到 $it 台在线设备" }, { "分享发送失败：${it.message ?: "未知错误"}" }), Toast.LENGTH_LONG).show(); finish() }
         }, "erci-share-text").start()
     }
 
-    private fun sendFiles(service: AccountLinkService.LocalBinder, files: List<SharedFile>) {
+    private fun sendFiles(service: AccountLinkService.LocalBinder, files: List<SharedFile>, targetId: String?, targetName: String?) {
         sending = true
-        Toast.makeText(this, "准备发送 ${files.size} 个分享文件…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (targetName != null) "准备发送 ${files.size} 个文件到 $targetName…" else "准备发送 ${files.size} 个分享文件…", Toast.LENGTH_SHORT).show()
         Thread({
             var sent = 0
             var cancelled = false
@@ -118,7 +123,7 @@ class AccountLinkShareActivity : Activity() {
                         }
                     } } ?: error("无法读取分享的文件")
                     if (tmp.length() <= 0L) error("文件为空")
-                    service.sendFile(tmp)
+                    if (targetId != null) service.sendFileTo(tmp, targetId) else service.sendFile(tmp)
                 }
                 folder?.deleteRecursively()
                 result.onSuccess { sent++ }.onFailure { error ->
@@ -131,7 +136,7 @@ class AccountLinkShareActivity : Activity() {
             }
             val unsent = files.size - sent - failed.size
             val summary = buildString {
-                append("分享完成：已发送 $sent 个")
+                append("分享完成：已发送 $sent 个" + if (targetName != null) "到 $targetName" else "")
                 if (failed.isNotEmpty()) append("，失败 ${failed.size} 个")
                 if (cancelled && unsent > 0) append("，取消后未发送 $unsent 个")
                 if (failed.isNotEmpty()) append("\n").append(failed.take(3).joinToString("\n")).append(if (failed.size > 3) "\n…其余失败见连接状态" else "")

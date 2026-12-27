@@ -71,6 +71,32 @@ fn interrupted_part_is_resumed_from_acknowledged_chunk_offset_and_final_digest_s
 }
 
 #[test]
+fn cancel_preserves_aligned_part_and_same_session_retry_resumes() {
+    const CHUNK: usize = 1024*1024;
+    let root=temp_case("cancel-retry"); let src=root.join("source"); let dst=root.join("downloads"); fs::create_dir_all(&src).unwrap(); fs::create_dir_all(&dst).unwrap();
+    let input=src.join("取消后续传.bin"); let total=16*CHUNK+4096; let bytes:Vec<u8>=(0..total).map(|i|((i*29+i/113)%251) as u8).collect(); fs::write(&input,&bytes).unwrap();
+    let (a,b,ra,rb)=pair(&src,&dst); let sender=Arc::new(a); let worker=sender.clone(); let path=input.clone();
+    let sending=std::thread::spawn(move||worker.send_file(&path));
+    let until=Instant::now()+Duration::from_secs(20);
+    loop {
+        match ra.recv_timeout(Duration::from_millis(250)) {
+            Ok(Event::FileProgress{received,total:reported,..}) if received>0 && received<reported => { assert_eq!(reported,total as u64); sender.cancel_file_send(); break; }
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now()>=until => panic!("未在期限内观察到可取消的进行中传输"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => panic!("发送事件通道提前断开"),
+            _=>{}
+        }
+    }
+    let result=sending.join().unwrap(); assert!(result.as_ref().err().is_some_and(|e|e.contains("发送已取消")),"取消必须返回明确错误：{result:?}");
+    assert_eq!(b.pending_part_count(),1,"取消后接收端应保留隐藏临时文件且连接不关闭");
+    std::thread::sleep(Duration::from_millis(350)); while rb.try_recv().is_ok() {}
+    let retried=sender.send_file(&input).expect("同一连接取消后重发应被接收端接受并续传");
+    assert_eq!(retried.1,total as u64);
+    let (received,progress)=wait_received(&rb); assert_eq!(fs::read(&received).unwrap(),bytes,"续传后完整文件摘要/字节应一致");
+    assert!(!progress.is_empty() && progress[0].0>=CHUNK as u64 && progress[0].0<total as u64,"应从已有对齐偏移继续而非从零重发；进度={progress:?}");
+    assert_eq!(b.pending_part_count(),0); drop(sender); b.stop(); let _=fs::remove_dir_all(&root);
+}
+
+#[test]
 fn safe_filename_rules_reject_traversal_and_control_characters() {
     assert_eq!(safe_file_name("报告 final.pdf").as_deref(),Some("报告 final.pdf"));
     for bad in ["../evil.txt","..\\evil.txt","a/b.txt","a\\b.txt","","..",".","nul\u{0000}.txt","C:evil.txt","line\nbreak"] { assert!(safe_file_name(bad).is_none(),"应拒绝：{bad:?}"); }

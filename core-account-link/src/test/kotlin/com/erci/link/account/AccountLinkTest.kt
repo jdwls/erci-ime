@@ -131,6 +131,48 @@ class AccountLinkTest {
         } finally { a.stop(); b.stop(); dir.deleteRecursively(); dir2.deleteRecursively() }
     }
 
+    @Test fun `cancel preserves part and same session retry resumes without resending prefix`() {
+        val tcpA=freeTcp(); val tcpB=freeTcp(); val udpA=freeUdp(); val udpB=freeUdp(); val dir=Files.createTempDirectory("erci-cancel-dst").toFile(); val dir2=Files.createTempDirectory("erci-cancel-src").toFile()
+        val paired=CountDownLatch(2); val received=CountDownLatch(1); val senderOffsets=CopyOnWriteArrayList<Long>(); val receiverOffsets=CopyOnWriteArrayList<Long>(); val got=CopyOnWriteArrayList<AccountLinkEvent.FileReceived>()
+        val creds=AccountCredentials("cancel@example","Cancel-Password-2026"); val chunk=1024*1024; val total=chunk*24+4096
+        val payload=ByteArray(total){((it*23+it/37)%249).toByte()}; val file=java.io.File(dir2,"同连接取消续传.bin").apply{writeBytes(payload)}
+        lateinit var a: AccountLinkNode
+        a=AccountLinkNode(creds,"桌面","windows","00000000-0000-0000-0000-000000000041",tcpA,udpA,listOf(InetSocketAddress("127.0.0.1",udpB)),receiveDir=null){if(it is AccountLinkEvent.Paired)paired.countDown();if(it is AccountLinkEvent.FileProgress && it.received>0 && it.received<it.total)senderOffsets+=it.received}
+        val b=AccountLinkNode(creds,"手机","android","00000000-0000-0000-0000-000000000042",tcpB,udpB,listOf(InetSocketAddress("127.0.0.1",udpA)),receiveDir=dir){if(it is AccountLinkEvent.Paired)paired.countDown();if(it is AccountLinkEvent.FileProgress && it.received>0)receiverOffsets+=it.received;if(it is AccountLinkEvent.FileReceived){got+=it;received.countDown()}}
+        try {
+            assertTrue(a.start().isSuccess); assertTrue(b.start().isSuccess); assertTrue(paired.await(12,TimeUnit.SECONDS))
+            val outcome=java.util.concurrent.CompletableFuture<Result<Long>>(); Thread({outcome.complete(runCatching{a.sendFile(file)})},"cancel-sender").start()
+            val observeUntil=System.currentTimeMillis()+10000
+            while(senderOffsets.isEmpty() && System.currentTimeMillis()<observeUntil)Thread.sleep(2)
+            assertTrue(senderOffsets.isNotEmpty(),"应观察到进行中的真实发送进度"); a.cancelFileSend()
+            val canceled=outcome.get(15,TimeUnit.SECONDS); assertTrue(canceled.isFailure,"取消应返回失败而非假装成功：$canceled"); assertTrue(canceled.exceptionOrNull()?.message?.contains("发送已取消")==true,"应明确报告取消：${canceled.exceptionOrNull()}")
+            val partUntil=System.currentTimeMillis()+5000; var parts=dir.listFiles()?.filter{it.name.endsWith(".erci-part")}.orEmpty()
+            // 接收线程可能仍在写已到达的块：等待临时文件至少出现一个完整分块，再检查其他结果。
+            while((parts.size!=1 || parts[0].length()<chunk.toLong()) && System.currentTimeMillis()<partUntil){Thread.sleep(20);parts=dir.listFiles()?.filter{it.name.endsWith(".erci-part")}.orEmpty()}
+            assertEquals(1,parts.size,"取消后应保留一个对齐临时文件，不能生成完成文件或删除续传数据"); assertTrue(parts[0].length()>=chunk.toLong()); assertTrue(got.isEmpty())
+            Thread.sleep(400); receiverOffsets.clear()
+            assertEquals(total.toLong(),a.sendFile(file),"同一连接重试应被接收端接受并续传完成")
+            assertTrue(received.await(20,TimeUnit.SECONDS)); assertEquals(1,got.size); assertTrue(java.io.File(got[0].path).readBytes().contentEquals(payload),"续传最终字节与源文件一致")
+            assertTrue(receiverOffsets.isNotEmpty() && receiverOffsets.first()>=chunk.toLong() && receiverOffsets.first()<total.toLong(),"重试应从接收端已有对齐偏移继续，实际=$receiverOffsets"); assertFalse(parts[0].exists(),"成功后临时文件应被原子改名清理")
+        } finally { a.stop(); b.stop(); dir.deleteRecursively(); dir2.deleteRecursively() }
+    }
+
+    @Test fun `targeted clipboard and file only reach selected online device`() {
+        val tcpA=freeTcp();val tcpB=freeTcp();val tcpC=freeTcp();val udpA=freeUdp();val udpB=freeUdp();val udpC=freeUdp();val dirB=Files.createTempDirectory("erci-target-b").toFile();val dirC=Files.createTempDirectory("erci-target-c").toFile()
+        val paired=CountDownLatch(2);val bClip=CountDownLatch(1);val cClip=CopyOnWriteArrayList<String>();val cFile=CountDownLatch(1);val bFile=CopyOnWriteArrayList<AccountLinkEvent.FileReceived>();val gotC=CopyOnWriteArrayList<AccountLinkEvent.FileReceived>()
+        val creds=AccountCredentials("target@example","Target-Password-2026")
+        val a=AccountLinkNode(creds,"桌面","windows","00000000-0000-0000-0000-000000000051",tcpA,udpA,listOf(InetSocketAddress("127.0.0.1",udpB),InetSocketAddress("127.0.0.1",udpC)),receiveDir=null){if(it is AccountLinkEvent.Paired)paired.countDown()}
+        val b=AccountLinkNode(creds,"手机B","android","00000000-0000-0000-0000-000000000052",tcpB,udpB,listOf(InetSocketAddress("127.0.0.1",udpA)),receiveDir=dirB){if(it is AccountLinkEvent.Clipboard)bClip.countDown();if(it is AccountLinkEvent.FileReceived)bFile+=it}
+        val c=AccountLinkNode(creds,"手机C","android","00000000-0000-0000-0000-000000000053",tcpC,udpC,listOf(InetSocketAddress("127.0.0.1",udpA)),receiveDir=dirC){if(it is AccountLinkEvent.Clipboard)cClip+=it.text;if(it is AccountLinkEvent.FileReceived){gotC+=it;cFile.countDown()}}
+        val dirA=Files.createTempDirectory("erci-target-src").toFile();val payload=ByteArray(1024*1024+7654){((it*41+it/73)%251).toByte()};val file=java.io.File(dirA,"只给C.bin").apply{writeBytes(payload)}
+        try {
+            assertTrue(a.start().isSuccess);assertTrue(b.start().isSuccess);assertTrue(c.start().isSuccess);assertTrue(paired.await(15,TimeUnit.SECONDS),"桌面应发现并认证两台手机")
+            assertEquals(1,a.sendClipboardTo("仅B收到的定向文字",b.deviceId));assertTrue(bClip.await(10,TimeUnit.SECONDS));Thread.sleep(500);assertTrue(cClip.isEmpty(),"定向文字不得广播给C：$cClip")
+            assertEquals(file.length(),a.sendFileTo(file,c.deviceId));assertTrue(cFile.await(15,TimeUnit.SECONDS));Thread.sleep(300);assertTrue(bFile.isEmpty(),"定向文件不得发送给B");assertEquals(1,gotC.size);assertTrue(java.io.File(gotC[0].path).readBytes().contentEquals(payload))
+            assertTrue(runCatching{a.sendClipboardTo("不应广播","missing-device")}.isFailure);assertTrue(runCatching{a.sendFileTo(file,"missing-device")}.isFailure)
+        } finally { a.stop();b.stop();c.stop();dirB.deleteRecursively();dirC.deleteRecursively();dirA.deleteRecursively() }
+    }
+
     @Test fun `invalid credentials fail before binding sockets`() {
         val node = AccountLinkNode(AccountCredentials("a", "short"), "x", "android")
         assertTrue(node.start().isFailure)

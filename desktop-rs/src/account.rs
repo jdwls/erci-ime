@@ -18,7 +18,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const ACCOUNT_LINK_VERSION: u32 = 1;
 pub const ACCOUNT_LINK_TCP_PORT: u16 = 47833;
@@ -167,6 +167,8 @@ pub struct AccountLinkNode {
     peers: Arc<Mutex<HashMap<String, Peer>>>,
     writers: Arc<Mutex<HashMap<String, TcpStream>>>,
     file_acks: Arc<Mutex<HashMap<String, mpsc::Sender<u64>>>>,
+    /// 仅取消当前单线程发送；每个分块前协作检查，保留接收端.erci-part供续传。
+    file_cancel: Arc<AtomicBool>,
     download_dir: Option<PathBuf>,
     on_event: Arc<dyn Fn(Event) + Send + Sync>,
 }
@@ -182,7 +184,7 @@ impl AccountLinkNode {
         let key = derive_key(&creds.account, &creds.password);
         Ok(Self { account: creds.account, password: creds.password, device_id, name: name.chars().take(64).collect(),
             platform: platform.chars().take(24).collect(), tcp_port, udp_port, announce_targets, running: Arc::new(AtomicBool::new(false)),
-            key, peers: Arc::new(Mutex::new(HashMap::new())), writers: Arc::new(Mutex::new(HashMap::new())), file_acks: Arc::new(Mutex::new(HashMap::new())), download_dir: None, on_event })
+            key, peers: Arc::new(Mutex::new(HashMap::new())), writers: Arc::new(Mutex::new(HashMap::new())), file_acks: Arc::new(Mutex::new(HashMap::new())), file_cancel: Arc::new(AtomicBool::new(false)), download_dir: None, on_event })
     }
     /// 指定接收文件目录；未指定时拒绝入站文件，不落盘。
     pub fn with_download_dir(mut self, dir: PathBuf) -> Self { self.download_dir=Some(dir); self }
@@ -303,9 +305,13 @@ impl AccountLinkNode {
         Ok(sent)
     }
 
-    /// 发送单个常规文件到所有在线已认证设备：1MiB明文块、逐块独立AES-GCM、最终SHA-256校验；不覆盖接收端同名文件。
+    /// 请求取消当前文件发送；不关闭连接，已写入接收端的完整分块保留供下次续传。
+    pub fn cancel_file_send(&self) { self.file_cancel.store(true, Ordering::SeqCst); }
+
+    /// 发送单个常规文件到首个在线已认证设备：1MiB明文块、逐块独立AES-GCM、最终SHA-256校验；不覆盖接收端同名文件。
     pub fn send_file(&self, path:&Path) -> Result<(String,u64,usize),String> {
         if !self.running.load(Ordering::SeqCst) { return Err("自动配对未开启".into()); }
+        self.file_cancel.store(false, Ordering::SeqCst);
         let meta=fs::metadata(path).map_err(|e|format!("无法读取文件：{e}"))?;
         if !meta.is_file() { return Err("只支持普通文件".into()); }
         if meta.len()==0 { return Err("空文件暂不支持".into()); }
@@ -325,14 +331,28 @@ impl AccountLinkNode {
             if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e);
         }
         (self.on_event)(Event::FileOffer{from_id:self.device_id.clone(),transfer_id:transfer_id.clone(),name:name.clone(),size:total});
-        // 等待接收端确认续传偏移；无确认不盲发，避免把已接收前缀重复写入。
-        let start=match ack_rx.recv_timeout(Duration::from_secs(15)) {
-            Ok(off)=>off, Err(_)=>{if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} let msg="等待接收端确认超时/已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg);}
+        // 等待接收端确认续传偏移；每100ms协作检查取消，避免取消后还卡在15秒等待。
+        let deadline=Instant::now()+Duration::from_secs(15);
+        let start=loop {
+            if self.file_cancel.load(Ordering::SeqCst) {
+                if let Ok(mut acks)=self.file_acks.lock(){ acks.remove(&transfer_id); }
+                let msg="发送已取消，保留临时文件供续传".to_string(); (self.on_event)(Event::FileError{transfer_id,message:msg.clone()}); return Err(msg);
+            }
+            match ack_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(off)=>break off,
+                Err(mpsc::RecvTimeoutError::Timeout)=>if Instant::now()>=deadline {
+                    if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} let msg="等待接收端确认超时/已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg);
+                },
+                Err(mpsc::RecvTimeoutError::Disconnected)=>{ if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} let msg="等待接收端确认时连接已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg); }
+            }
         };
         if start>=total || start% (FILE_CHUNK_BYTES as u64)!=0 { let msg="接收端续传偏移无效".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg); }
         source=File::open(path).map_err(|e|e.to_string())?; source.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
         let mut offset=start; let mut index=(start/(FILE_CHUNK_BYTES as u64)) as u32;
         while offset<total {
+            if self.file_cancel.load(Ordering::SeqCst) {
+                let msg="发送已取消，保留临时文件供续传".to_string(); (self.on_event)(Event::FileError{transfer_id,message:msg.clone()}); return Err(msg);
+            }
             let want=((total-offset).min(FILE_CHUNK_BYTES as u64)) as usize;
             source.read_exact(&mut buf[..want]).map_err(|e|e.to_string())?;
             let chunk=serde_json::to_vec(&FileChunkPayload{kind:"file_chunk".into(),transfer_id:transfer_id.clone(),index,offset,data:URL_SAFE_NO_PAD.encode(&buf[..want])}).map_err(|e|e.to_string())?;
@@ -472,7 +492,12 @@ fn send_file_ack(local_id:&str,key:&[u8;32],peer_id:&str,ack:&FileAckPayload,wri
 
 fn receive_file_offer(from:&str, payload:FileOfferPayload, incoming:&mut HashMap<String,IncomingFile>, dir:Option<&Path>, event:&Arc<dyn Fn(Event)+Send+Sync>) -> Option<(String,u64)> {
     let fail=|msg:&str| (event)(Event::FileError{transfer_id:payload.transfer_id.clone(),message:msg.into()});
-    if payload.kind!="file_offer" || !valid_transfer_id(&payload.transfer_id) || incoming.contains_key(&payload.transfer_id) { fail("无效或重复的文件请求"); return None; }
+    if payload.kind!="file_offer" || !valid_transfer_id(&payload.transfer_id) { fail("无效的文件请求"); return None; }
+    // 同连接取消后重发：相同元数据的旧请求关闭句柄并沿用对齐临时文件；不一致的重复ID拒绝，不能覆盖进行中的接收。
+    if let Some(old)=incoming.get(&payload.transfer_id) {
+        if old.name!=payload.name || old.size!=payload.size || old.sha256!=payload.sha256.to_ascii_lowercase() { fail("重复的文件请求与原请求不一致"); return None; }
+        incoming.remove(&payload.transfer_id);
+    }
     let Some(name)=safe_file_name(&payload.name) else { fail("文件名不安全，已拒绝"); return None; };
     if payload.size==0 || payload.size>MAX_FILE_BYTES || payload.sha256.len()!=64 || !payload.sha256.bytes().all(|b|b.is_ascii_hexdigit()) { fail("文件大小或摘要无效"); return None; }
     let Some(dir)=dir else { fail("本端未配置接收目录，已拒绝"); return None; };

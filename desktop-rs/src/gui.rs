@@ -65,6 +65,18 @@ pub fn run(activated: Arc<std::sync::atomic::AtomicBool>) -> eframe::Result<()> 
     eframe::run_native("ErciLink · Rust", options, Box::new(move |cc| Ok(Box::new(PairingApp::new(cc, activated)))))
 }
 
+/// GUI发送队列唯一后台工作者持有；失败项和取消后暂停项分开，只有显式重试/继续才再次出队。
+#[derive(Default)]
+struct OutgoingState {
+    queue: std::collections::VecDeque<std::path::PathBuf>,
+    failed: Vec<std::path::PathBuf>,
+    active: Option<std::path::PathBuf>,
+    progress: (u64, u64),
+    sent: usize,
+    worker: bool,
+    paused: bool,
+}
+
 struct PairingApp {
     account: String,
     password: String,
@@ -88,6 +100,7 @@ struct PairingApp {
     allow_exit: bool,
     pending_send: Vec<std::path::PathBuf>,
     context_note: String,
+    outgoing: Arc<Mutex<OutgoingState>>,
 }
 
 impl PairingApp {
@@ -110,11 +123,11 @@ impl PairingApp {
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new() }
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())) }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
-        if let Some(n) = self.node.take() { n.stop(); }
+        if let Some(n) = self.node.take() { n.cancel_file_send(); n.stop(); }
         if let Ok(mut s) = self.status.lock() { *s = "已停止自动配对".into(); }
     }
     fn start(&mut self) {
@@ -187,13 +200,49 @@ impl PairingApp {
     }
 
     fn queue_files(&self, paths:Vec<std::path::PathBuf>) {
+        if paths.is_empty() || self.node.is_none() { return; }
+        let added = paths.len();
+        if let Ok(mut state)=self.outgoing.lock() { state.queue.extend(paths); } else { return; }
+        if let Ok(mut s)=self.status.lock(){*s=format!("已加入 {added} 个待发送文件…");}
+        self.launch_outgoing();
+    }
+
+    fn retry_failed(&self) {
+        if self.node.is_none() { return; }
+        if let Ok(mut state)=self.outgoing.lock() {
+            if state.failed.is_empty() { return; }
+            let failed=std::mem::take(&mut state.failed); state.queue.extend(failed); state.paused=false;
+        } else { return; }
+        self.launch_outgoing();
+    }
+
+    fn resume_waiting(&self) {
+        if self.node.is_none() { return; }
+        if let Ok(mut state)=self.outgoing.lock() { state.paused=false; } else { return; }
+        self.launch_outgoing();
+    }
+
+    fn launch_outgoing(&self) {
         let Some(node)=self.node.as_ref().map(Arc::clone) else {return;};
-        let status=self.status.clone();
-        if let Ok(mut s)=status.lock(){*s=format!("准备加密发送 {} 个文件…",paths.len());}
-        // 传输含等待确认/分块加密，放到后台线程避免冻结egui输入与托盘。
-        let _=std::thread::Builder::new().name("erci-file-send-ui".into()).spawn(move||{
-            for path in paths {
-                if let Err(e)=node.send_file(&path){ if let Ok(mut s)=status.lock(){*s=format!("文件发送失败（{}）：{e}",path.display());} }
+        let Ok(mut state)=self.outgoing.lock() else {return;};
+        if state.worker || state.paused || state.queue.is_empty() { return; }
+        state.worker=true; drop(state);
+        let outgoing=self.outgoing.clone(); let status=self.status.clone();
+        // 单工作者串行发送；等待确认/加密分块均在后台线程，不阻塞egui与托盘。
+        let _=std::thread::Builder::new().name("erci-file-send-ui".into()).spawn(move|| loop {
+            let path={ let Ok(mut s)=outgoing.lock() else {break;}; let Some(path)=s.queue.pop_front() else {s.worker=false; s.active=None; s.progress=(0,0); break;}; s.active=Some(path.clone()); s.progress=(0,0); path };
+            let result=node.send_file(&path);
+            let cancelled=result.as_ref().err().map(|e|e.contains("发送已取消")).unwrap_or(false);
+            let Ok(mut s)=outgoing.lock() else {break;};
+            s.active=None;
+            if cancelled {
+                s.queue.push_front(path); s.paused=true; s.worker=false; s.progress=(0,0);
+                if let Ok(mut msg)=status.lock(){*msg="发送已取消；已确认分块保留供续传，点击“继续发送等待的文件”后重试".into();}
+                break;
+            }
+            match result {
+                Ok((_,bytes,_)) => { s.sent+=1; s.progress=(bytes,bytes); let name=path.display().to_string(); if let Ok(mut msg)=status.lock(){*msg=format!("已发送 {name}（{}）",human_bytes(bytes));} }
+                Err(e) => { s.failed.push(path.clone()); if let Ok(mut msg)=status.lock(){*msg=format!("文件发送失败（{}）：{e}；可点击重试失败文件",path.display());} }
             }
         });
     }
@@ -352,6 +401,24 @@ impl eframe::App for PairingApp {
                     else {self.queue_files(paths);}
                 }
                 });
+                let queued=self.outgoing.lock().map(|s|(s.active.clone(),s.progress,s.queue.len(),s.failed.len(),s.paused)).unwrap_or((None,(0,0),0,0,false));
+                if let Some(active)=queued.0 {
+                    let (received,total)=queued.1; let fraction=if total>0 {received as f32/total as f32}else{0.0};
+                    ui.label(RichText::new(format!("正在发送：{} · {} / {} · 等待队列 {} 个",active.file_name().unwrap_or_default().to_string_lossy(),human_bytes(received),human_bytes(total),queued.2)).size(12.5).color(Color32::from_rgb(8,117,108)));
+                    ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage());
+                    if ui.button("取消当前发送").clicked() { if let Some(n)=self.node.as_ref(){n.cancel_file_send();} if let Ok(mut s)=self.status.lock(){*s="正在取消当前文件发送…".into();} }
+                } else if queued.2>0 && queued.4 {
+                    ui.label(RichText::new(format!("发送已暂停：{} 个文件等待继续（保留已确认分块，可续传）",queued.2)).size(12.5).color(Color32::from_rgb(180,95,0)));
+                    if ui.button(format!("继续发送等待的文件（{}）",queued.2)).clicked(){self.resume_waiting();}
+                } else if queued.2>0 {
+                    ui.label(RichText::new(format!("待发送队列：{} 个文件",queued.2)).size(12.5).color(Color32::from_rgb(100,112,130)));
+                }
+                if queued.3>0 {
+                    ui.horizontal(|ui|{
+                        ui.label(RichText::new(format!("{} 个文件发送失败",queued.3)).size(12.5).color(Color32::from_rgb(192,38,27)));
+                        if ui.button(format!("重试失败文件（{}）",queued.3)).clicked(){self.retry_failed();}
+                    });
+                }
                 let hovering=ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
                 if hovering { ui.label(RichText::new("松开鼠标即可加密发送拖入的文件").size(13.0).strong().color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(10.0); ui.separator(); ui.add_space(6.0);

@@ -273,7 +273,7 @@ class AccountLinkNode(
     }
 
     private fun connectClient(host: String, port: Int) {
-        if (connections.isNotEmpty()) return
+        // 允许多台不同设备并行拨号；完成认证得知对端ID后才去重，不能因已有一台在线就拒绝其他设备。
         val socket = Socket()
         try {
             socket.connect(InetSocketAddress(host, port), 2500)
@@ -283,7 +283,9 @@ class AccountLinkNode(
             val clientNonce = b64(randomBytes(32))
             writer.write(json.encodeToString(HelloWire(role = "client", deviceId = deviceId, name = localName, platform = platform, account = account, nonce = clientNonce)) + "\n"); writer.flush()
             val challenge = json.decodeFromString<ChallengeWire>(reader.readLine() ?: return)
-            if (challenge.v != ACCOUNT_LINK_VERSION || challenge.deviceId == deviceId) return
+            if (challenge.v != ACCOUNT_LINK_VERSION || challenge.deviceId == deviceId) { runCatching { socket.close() }; return }
+            // 同一对端已有认证连接：放弃重复拨号，不关闭旧连接也不重复发布在线事件。
+            if (connections.containsKey(challenge.deviceId)) { runCatching { socket.close() }; return }
             writer.write(json.encodeToString(ProofWire(account, proof(master, "client", account, clientNonce, challenge.nonce, deviceId, challenge.deviceId))) + "\n"); writer.flush()
             val accept = json.decodeFromString<AcceptWire>(reader.readLine() ?: return)
             val expected = proof(master, "server", account, clientNonce, challenge.nonce, deviceId, challenge.deviceId)
@@ -334,7 +336,12 @@ class AccountLinkNode(
                 "file_offer" -> {
                     val p = json.decodeFromString<FileOfferPayload>(bytes.toString(Charsets.UTF_8))
                     val fail = { message: String -> onEvent(AccountLinkEvent.FileError(p.transfer_id, message)) }
-                    if (p.type != "file_offer" || !validTransferId(p.transfer_id) || incoming.containsKey(p.transfer_id)) { fail("无效或重复的文件请求"); return }
+                    if (p.type != "file_offer" || !validTransferId(p.transfer_id)) { fail("无效的文件请求"); return }
+                    // 同一连接上取消后重发相同文件：关闭旧句柄，保留磁盘上已写完整块，按对齐偏移重新确认。元数据不一致则拒绝，不覆盖原临时文件。
+                    incoming[p.transfer_id]?.let { old ->
+                        if (old.name != p.name || old.size != p.size || old.sha256 != p.sha256.lowercase()) { fail("重复的文件请求与原请求不一致"); return }
+                        incoming.remove(p.transfer_id); runCatching { old.raf.close() }
+                    }
                     val dir = receiveDir
                     if (dir == null) { fail("本端未配置接收目录，已拒绝"); return }
                     if (!safeName(p.name) || p.size <= 0 || p.size > MAX_FILE_BYTES || p.sha256.length != 64 || !p.sha256.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) { fail("文件名、大小或摘要无效"); return }
@@ -405,10 +412,17 @@ class AccountLinkNode(
     }
 
     /** 发送普通非空文件给首个已认证在线设备；1MiB分块、逐块AES-GCM、支持.erci-part对齐续传。必须后台线程调用。 */
-    fun sendFile(file: File): Long {
+    fun sendFile(file: File): Long = sendFileInternal(file, null)
+
+    /** 定向发送文件给指定已认证设备（Android 系统直达目标使用）；目标离线时不改投其他设备。 */
+    fun sendFileTo(file: File, targetDeviceId: String): Long = sendFileInternal(file, targetDeviceId)
+
+    private fun sendFileInternal(file: File, targetDeviceId: String?): Long {
         require(running.get()) { "自动配对未开启" }
         cancelFileRequested = false
-        val peerId: String; connections.entries.firstOrNull()?.let { peerId = it.key } ?: throw IllegalStateException("没有已配对在线设备")
+        val peerId = if (targetDeviceId != null) {
+            targetDeviceId.takeIf { connections.containsKey(it) } ?: throw IllegalStateException("目标设备已离线，未改投其他设备")
+        } else connections.entries.firstOrNull()?.key ?: throw IllegalStateException("没有已配对在线设备")
         val name = file.name
         require(file.isFile && safeName(name)) { "只能发送有安全文件名的普通文件" }
         val total = file.length(); require(total in 1..MAX_FILE_BYTES) { "文件须为1字节至4GiB" }
@@ -434,7 +448,12 @@ class AccountLinkNode(
     }
 
     /** 向全部已认证在线设备加密发送剪贴板文字；与Rust账号通道AES-256-GCM线格式一致，上限64KiB UTF-8。 */
-    fun sendClipboard(text: String): Int {
+    fun sendClipboard(text: String): Int = sendClipboardInternal(text, null)
+
+    /** 向指定已认证设备发送一条加密文字；离线时明确失败，不广播给其他设备。 */
+    fun sendClipboardTo(text: String, targetDeviceId: String): Int = sendClipboardInternal(text, targetDeviceId)
+
+    private fun sendClipboardInternal(text: String, targetDeviceId: String?): Int {
         require(running.get()) { "自动配对未开启" }
         val raw = text.toByteArray(Charsets.UTF_8)
         require(raw.isNotEmpty()) { "剪贴板文字为空" }
@@ -448,6 +467,11 @@ class AccountLinkNode(
         val encrypted = cipher.doFinal(plain)
         val envelope = json.encodeToString(E2eEnvelope(kind = "clipboard", from = deviceId, nonce = b64(nonce), cipher = b64(encrypted))) + "\n"
         if (connections.isEmpty()) throw IllegalStateException("没有已认证在线连接（连接表为空）")
+        if (targetDeviceId != null) {
+            val socket = connections[targetDeviceId] ?: throw IllegalStateException("目标设备已离线，未改投其他设备")
+            return runCatching { synchronized(socket) { val out = socket.getOutputStream(); out.write(envelope.toByteArray(Charsets.UTF_8)); out.flush() }; 1 }
+                .getOrElse { throw IllegalStateException("目标设备写入失败：${it.javaClass.simpleName}") }
+        }
         var sent = 0
         var lastError: String? = null
         for ((_, socket) in connections) {
