@@ -27,6 +27,9 @@ class AccountLinkService : Service() {
             worker.submit(java.util.concurrent.Callable { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }).get(3, java.util.concurrent.TimeUnit.SECONDS)
         }
         fun lastReceived(): String = lastReceived
+        /** 由页面后台线程调用；不把文件/网络工作放到主线程。 */
+        fun sendFile(file: java.io.File): Result<Long> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendFile(file) }
+        fun receivedDirectory(): java.io.File = java.io.File(getExternalFilesDir("ErciLink") ?: filesDir, "received")
     }
 
     @Volatile private var status = "尚未开启"
@@ -69,7 +72,7 @@ class AccountLinkService : Service() {
             if (gen != generation.get()) return@execute
             node?.stop(); node = null
             val name = listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ").take(48)
-            val created = AccountLinkNode(AccountCredentials(account, password), localName = name.ifBlank { "Android" }, platform = "android", onEvent = ::onNodeEvent)
+            val created = AccountLinkNode(AccountCredentials(account, password), localName = name.ifBlank { "Android" }, platform = "android", onEvent = ::onNodeEvent, receiveDir = java.io.File(getExternalFilesDir("ErciLink") ?: filesDir, "received"))
             if (gen != generation.get()) { created.stop(); return@execute }
             val outcome = try {
                 created.start().fold({ Result.success(Unit) }, { Result.failure(IllegalStateException(it.message ?: "端口被占用或网络不可用")) })
@@ -93,6 +96,10 @@ class AccountLinkService : Service() {
             is AccountLinkEvent.Disconnected -> "对方已断开，继续自动寻找设备…"
             is AccountLinkEvent.Error -> "网络提示：${event.message}"
             is AccountLinkEvent.Clipboard -> { lastReceived = event.text; "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；仅保存在本次服务内存中" }
+            is AccountLinkEvent.FileProgress -> "正在传输 ${event.name}：${event.received}/${event.total} 字节"
+            is AccountLinkEvent.FileReceived -> "文件已接收并校验：${event.name}（${event.bytes} 字节）"
+            is AccountLinkEvent.FileSent -> "文件已发送：${event.name}（${event.bytes} 字节）"
+            is AccountLinkEvent.FileError -> "文件传输失败：${event.message}"
         }
         updateNotification(status)
     }

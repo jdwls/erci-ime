@@ -111,6 +111,15 @@ class AccountLinkActivity : Activity() {
                 )
             }
             addView(send)
+            val pickFile = primaryButton("选择文件并加密发送")
+            pickFile.setOnClickListener {
+                val service = binder
+                if (service == null || !service.isActive()) { error.text = "请先开启配对并等待对方在线"; error.visibility = View.VISIBLE }
+                else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQUEST_SEND_FILE)
+            }
+            addView(pickFile)
+            error.text = "文件通过1MiB加密分块发送；接收并校验成功的文件保存到 ${binder?.receivedDirectory()?.absolutePath ?: getExternalFilesDir("ErciLink")?.resolve("received")?.absolutePath ?: (filesDir.absolutePath + "/received")}"
+            error.setTextColor(palette.panelSecondary)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
         content.addView(TextView(this).apply {
             text = "当前状态"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary)
@@ -136,6 +145,32 @@ class AccountLinkActivity : Activity() {
             binding = bindService(Intent(this, AccountLinkService::class.java), connection, Context.BIND_AUTO_CREATE)
             handler.removeCallbacks(poll); handler.postDelayed(poll, 250)
         }
+    }
+
+    @Deprecated("Classic Activity file picker result for this minSdk26 app")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SEND_FILE || resultCode != RESULT_OK || data?.data == null) return
+        val uri = data.data!!
+        val service = binder ?: return
+        error.visibility = View.GONE
+        status.text = "正在准备文件并计算SHA-256…"
+        Thread({
+            val result = runCatching {
+                val name = service.contentResolverQueryName(uri) ?: "erci-file"
+                val tmp = java.io.File(cacheDir, "outbound-" + System.nanoTime())
+                contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { output -> input.copyTo(output) } } ?: error("无法读取所选文件")
+                val sent = service.sendFile(tmp)
+                tmp.delete()
+                sent
+            }
+            runOnUiThread {
+                result.fold(
+                    onSuccess = { error.visibility = View.GONE },
+                    onFailure = { error.text = "文件发送失败：${it.message ?: it.javaClass.simpleName}"; error.visibility = View.VISIBLE }
+                )
+            }
+        }, "erci-outbound-file").start()
     }
 
     override fun onStop() {
@@ -197,6 +232,12 @@ class AccountLinkActivity : Activity() {
         isClickable = true; isFocusable = true; contentDescription = label
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { topMargin = dp(18) }
     }
+    private fun AccountLinkService.LocalBinder.contentResolverQueryName(uri: android.net.Uri): String? =
+        this@AccountLinkActivity.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            ?.takeIf { it.isNotBlank() }
+
+    private companion object { const val REQUEST_SEND_FILE = 1201 }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
     private fun dpF(v: Float): Float = v * resources.displayMetrics.density
 }

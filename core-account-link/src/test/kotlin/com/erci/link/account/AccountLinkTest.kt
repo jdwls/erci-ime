@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -88,6 +89,26 @@ class AccountLinkTest {
             assertTrue(runCatching { a.sendClipboard("") }.isFailure)
             assertTrue(runCatching { a.sendClipboard("x".repeat(65537)) }.isFailure)
         } finally { a.stop(); b.stop() }
+    }
+
+    @Test fun `multi chunk encrypted file is received verified and renamed without overwriting`() {
+        val tcpA=freeTcp(); val tcpB=freeTcp(); val udpA=freeUdp(); val udpB=freeUdp(); val dir=Files.createTempDirectory("erci-file-test").toFile()
+        val paired=CountDownLatch(2); val received=CopyOnWriteArrayList<AccountLinkEvent.FileReceived>(); val done=CountDownLatch(1)
+        val creds=AccountCredentials("file@example","File-Password-2026")
+        val a=AccountLinkNode(creds,"桌面","windows","00000000-0000-0000-0000-000000000021",tcpA,udpA,listOf(InetSocketAddress("127.0.0.1",udpB))) { if(it is AccountLinkEvent.Paired)paired.countDown() }
+        val b=AccountLinkNode(creds,"手机","android","00000000-0000-0000-0000-000000000022",tcpB,udpB,listOf(InetSocketAddress("127.0.0.1",udpA)),receiveDir=dir) { if(it is AccountLinkEvent.Paired)paired.countDown(); if(it is AccountLinkEvent.FileReceived){received+=it;done.countDown()} }
+        val dir2=Files.createTempDirectory("erci-file-src").toFile(); val file=java.io.File(dir2,"传输报告.bin")
+        val payload=ByteArray(1024*1024+177777){((it*31+it/251)%251).toByte()}; file.writeBytes(payload)
+        try {
+            assertTrue(a.start().isSuccess); assertTrue(b.start().isSuccess); assertTrue(paired.await(12,TimeUnit.SECONDS))
+            assertEquals(file.length(),a.sendFile(file))
+            assertTrue(done.await(15,TimeUnit.SECONDS)); val r=received.first(); assertEquals("传输报告.bin",r.name); assertEquals(file.length(),r.bytes)
+            assertTrue(java.io.File(r.path).readBytes().contentEquals(payload)); assertFalse(java.io.File(r.path).name.startsWith("."))
+            // 同名冲突第二次接收自动改名，旧文件不被覆盖。
+            assertEquals(file.length(),a.sendFile(file)); val deadline=System.currentTimeMillis()+5000
+            while(received.size<2 && System.currentTimeMillis()<deadline)Thread.sleep(50)
+            assertEquals(2,received.size); assertNotEquals(received[0].path,received[1].path); assertTrue(java.io.File(received[1].path).readBytes().contentEquals(payload))
+        } finally { a.stop(); b.stop(); dir.deleteRecursively(); dir2.deleteRecursively() }
     }
 
     @Test fun `invalid credentials fail before binding sockets`() {
