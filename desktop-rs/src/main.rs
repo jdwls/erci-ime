@@ -9,8 +9,39 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
+    if args.iter().any(|a| a == "--install-context-menu") {
+        match erci_link_desktop::context_menu::install() { Ok(message) => println!("{message}"), Err(error) => { eprintln!("{error}"); std::process::exit(1); } }
+        return;
+    }
+    if args.iter().any(|a| a == "--uninstall-context-menu") {
+        match erci_link_desktop::context_menu::uninstall() { Ok(message) => println!("{message}"), Err(error) => { eprintln!("{error}"); std::process::exit(1); } }
+        return;
+    }
+    if args.first().map(String::as_str) == Some("--send") {
+        #[cfg(windows)]
+        {
+            let files = match erci_link_desktop::instance::validate_files(args[1..].iter().map(std::path::PathBuf::from)) {
+                Ok(files) if !files.is_empty() => files,
+                Ok(_) => { eprintln!("--send 需要一个或多个普通文件路径"); std::process::exit(2); }
+                Err(error) => { eprintln!("{error}"); std::process::exit(2); }
+            };
+            let (primary, activated) = match erci_link_desktop::instance::try_acquire_with_files(files) {
+                Ok(Some(p)) => { let flag=p.activated.clone(); (Some(p), flag) },
+                Ok(None) => { println!("已把文件交给现有 ErciLink 窗口"); return; },
+                Err(error) => { eprintln!("ErciLink 单实例保护失败：{error}"); std::process::exit(1); }
+            };
+            #[cfg(feature = "gui")]
+            if let Err(error) = erci_link_desktop::gui::run(activated) { eprintln!("ErciLink Rust GUI 启动失败：{error}"); drop(primary); std::process::exit(1); }
+            #[cfg(not(feature = "gui"))]
+            { let _ = activated; eprintln!("此构建未包含 GUI，无法展示待发送文件"); drop(primary); std::process::exit(2); }
+            drop(primary);
+            return;
+        }
+        #[cfg(not(windows))]
+        { eprintln!("--send 仅支持 Windows"); std::process::exit(2); }
+    }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack os-clipboard-auto=optional-windows single-instance=windows tray-close=hide tray-native-wake=windows drag-drop-files=windows file-picker=native-multi gui-history=encrypted-events-and-inbound-text-recall legacy-v1=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack os-clipboard-auto=optional-windows single-instance=windows tray-close=hide tray-native-wake=windows drag-drop-files=windows file-picker=native-multi gui-history=encrypted-events-and-inbound-text-recall context-menu=optional-hkcu-send-files legacy-v1=not-migrated");
         return;
     }
     if args.first().map(String::as_str) != Some("--account-pair") {

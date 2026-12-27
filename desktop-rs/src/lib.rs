@@ -3,6 +3,7 @@ pub mod account;
 pub mod prefs;
 pub mod history;
 pub mod clipboard_sync;
+pub mod context_menu;
 #[cfg(windows)]
 pub mod instance;
 #[cfg(feature = "gui")]

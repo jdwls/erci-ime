@@ -86,6 +86,8 @@ struct PairingApp {
     prefs_note: String,
     tray: Option<TrayState>,
     allow_exit: bool,
+    pending_send: Vec<std::path::PathBuf>,
+    context_note: String,
 }
 
 impl PairingApp {
@@ -108,7 +110,7 @@ impl PairingApp {
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false }
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new() }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -239,6 +241,16 @@ impl eframe::App for PairingApp {
             self.show_window(ctx);
             if let Ok(mut s)=self.status.lock(){*s="已唤起现有 Rust 实例；同一时间只运行一个桌面窗口".into();}
         }
+        let forwarded = crate::instance::take_pending_files();
+        if !forwarded.is_empty() {
+            self.context_note = format!("资源管理器投递 {} 个文件；在已配对且电脑在线后自动发送", forwarded.len());
+            self.pending_send.extend(forwarded);
+            self.show_window(ctx);
+        }
+        // 未配对或等待对端上线时保留队列，不能启动时立即取出后因无在线设备而丢失。
+        if self.node.as_ref().is_some_and(|node| node.peer_count() > 0) && !self.pending_send.is_empty() {
+            let paths = std::mem::take(&mut self.pending_send); self.queue_files(paths);
+        }
         self.pump_system_clipboard();
         // R8：支持把Windows文件拖入窗口发送（多文件依次），文件选择对话框仍可作为后续增强。
         let dropped:Vec<std::path::PathBuf>=ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f|f.path.clone()).filter(|p|p.is_file()).collect());
@@ -363,6 +375,15 @@ impl eframe::App for PairingApp {
                 let mut save_history_switch=self.history_enabled.load(Ordering::SeqCst);
                 if ui.checkbox(&mut save_history_switch,"保存加密事件历史（摘要+入站≤2KB正文加密保存；关闭后不再写入新事件）").changed(){
                     self.history_enabled.store(save_history_switch,Ordering::SeqCst); self.persist_preferences();
+                }
+                ui.horizontal(|ui|{
+                    if ui.button("注册资源管理器右键菜单").clicked(){ self.context_note=match crate::context_menu::install(){Ok(m)=>m,Err(e)=>format!("注册失败：{e}")}; }
+                    if ui.button("移除右键菜单").clicked(){ self.context_note=match crate::context_menu::uninstall(){Ok(m)=>m,Err(e)=>format!("移除失败：{e}")}; }
+                });
+                ui.label(RichText::new("仅当前用户生效，不要求管理员权限；只注册普通文件右键“发送到 ErciLink”。").size(11.5).color(Color32::from_rgb(100,112,130)));
+                if !self.context_note.is_empty(){ ui.label(RichText::new(&self.context_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
+                if !self.pending_send.is_empty(){
+                    ui.label(RichText::new(format!("等待配对且有设备在线后发送：{}，共 {} 个文件",self.pending_send.first().map(|p|p.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default(),self.pending_send.len())).size(12.5).color(Color32::from_rgb(0,102,214)));
                 }
                 if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(8.0);
