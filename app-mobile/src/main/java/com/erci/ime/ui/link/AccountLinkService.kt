@@ -42,6 +42,12 @@ class AccountLinkService : Service() {
             stopPairing()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SEND_CLIPBOARD) {
+            val sent = runCatching { requireNotNull(node) { "自动配对未开启" }.sendClipboard(intent.getStringExtra(EXTRA_CLIPBOARD_TEXT).orEmpty()) }
+            status = sent.fold({ "已加密发送到 $it 台在线设备" }, { "发送失败：${it.message ?: "未知错误"}" })
+            updateNotification(status)
+            return START_NOT_STICKY
+        }
         val account = intent?.getStringExtra(EXTRA_ACCOUNT).orEmpty()
         val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
         val invalid = AccountLinkNode.validate(account, password)
@@ -125,6 +131,8 @@ class AccountLinkService : Service() {
         const val EXTRA_ACCOUNT = "erci.link.account"
         const val EXTRA_PASSWORD = "erci.link.password"
         const val ACTION_STOP = "com.erci.ime.link.STOP_ACCOUNT_PAIRING"
+        const val ACTION_SEND_CLIPBOARD = "com.erci.ime.link.SEND_CLIPBOARD"
+        const val EXTRA_CLIPBOARD_TEXT = "erci.link.clipboardText"
         private const val NOTIF_ID = 47833
     }
 }
