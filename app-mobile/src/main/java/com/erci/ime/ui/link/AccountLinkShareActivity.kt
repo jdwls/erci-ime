@@ -13,13 +13,15 @@ import android.widget.Toast
 import java.io.File
 
 /**
- * M46 Android系统分享面板单条文本/单文件入口。
- * 不缓存内容：容量、加密、发送全部复用已认证账号通道；未开启配对时明确提示后打开互联页，不静默丢入后台。
+ * M46/M47 Android 系统分享面板入口：单条文字、单文件或一次分享的多个文件。
+ * 文件在独立线程逐一复制、校验、加密发送并立即清理缓存；未配对或离线时明确提示，不静默丢入后台。
  */
 class AccountLinkShareActivity : Activity() {
+    private data class SharedFile(val uri: Uri, val name: String)
     private var binder: AccountLinkService.LocalBinder? = null
     private var bound = false
     private var handled = false
+    @Volatile private var sending = false
     private val connection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             bound = true; binder = service as? AccountLinkService.LocalBinder
@@ -30,8 +32,20 @@ class AccountLinkShareActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState != null || intent?.action != Intent.ACTION_SEND) { finish(); return }
+        val action = intent?.action
+        if (savedInstanceState != null || action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) { finish(); return }
         bound = bindService(Intent(this, AccountLinkService::class.java), connection, Context.BIND_AUTO_CREATE)
+    }
+
+    /** 部分应用只把 URI 放到 ClipData；优先 EXTRA_STREAM，缺失时再从 ClipData 读取文件 URI。 */
+    @Suppress("DEPRECATION")
+    private fun sharedUris(): List<Uri> {
+        val multiple: ArrayList<Uri>? = if (intent.action == Intent.ACTION_SEND_MULTIPLE) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM) else null
+        val single: Uri? = if (intent.action == Intent.ACTION_SEND) intent.getParcelableExtra(Intent.EXTRA_STREAM) else null
+        val extra: List<Uri?> = multiple ?: listOf(single)
+        val clip: List<Uri?> = intent.clipData?.let { data -> (0 until data.itemCount).map { data.getItemAt(it).uri } }.orEmpty()
+        val fromExtra = extra.filterNotNull()
+        return (if (fromExtra.isNotEmpty()) fromExtra else clip.filterNotNull()).distinct()
     }
 
     private fun dispatch() {
@@ -43,16 +57,20 @@ class AccountLinkShareActivity : Activity() {
             finish(); return
         }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        val stream: Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        if (text != null && stream == null) {
+        val uris = sharedUris()
+        if (uris.isEmpty() && intent.action == Intent.ACTION_SEND && text != null) {
             if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 65536) {
                 Toast.makeText(this, "分享文字为空或超过64KiB", Toast.LENGTH_LONG).show(); finish(); return
             }
             confirm("发送分享文字？\n${text.take(80)}${if (text.length > 80) "…" else ""}") { sendText(service, text) }
-        } else if (stream != null) {
-            val name = shareFileName(displayName(stream))
-            val extra = if (text != null) "（同时含文字，本次只发送文件）\n" else ""
-            confirm("${extra}发送文件：$name") { sendStream(service, stream, name) }
+        } else if (uris.isNotEmpty()) {
+            if (uris.size > MAX_SHARE_FILES) {
+                Toast.makeText(this, "一次最多分享 $MAX_SHARE_FILES 个文件，本次选择了 ${uris.size} 个", Toast.LENGTH_LONG).show(); finish(); return
+            }
+            val files = uris.map { SharedFile(it, shareFileName(displayName(it))) }
+            val extra = if (text != null) "（随分享附带的文字不发送）\n" else ""
+            val listed = files.take(5).joinToString("\n") { "· ${it.name}" } + if (files.size > 5) "\n…另有 ${files.size - 5} 个文件" else ""
+            confirm("${extra}发送 ${files.size} 个文件？\n$listed\n\n将按顺序依次加密发送；某个文件失败不会撤销已发送的文件。") { sendFiles(service, files) }
         } else {
             Toast.makeText(this, "这次分享没有可发送的文字或文件", Toast.LENGTH_SHORT).show(); finish()
         }
@@ -70,6 +88,7 @@ class AccountLinkShareActivity : Activity() {
     }
 
     private fun sendText(service: AccountLinkService.LocalBinder, text: String) {
+        sending = true
         Toast.makeText(this, "正在加密发送分享文字…", Toast.LENGTH_SHORT).show()
         Thread({
             val result = service.sendClipboard(text)
@@ -77,28 +96,54 @@ class AccountLinkShareActivity : Activity() {
         }, "erci-share-text").start()
     }
 
-    private fun sendStream(service: AccountLinkService.LocalBinder, stream: Uri, name: String) {
-        Toast.makeText(this, "正在准备分享文件…", Toast.LENGTH_SHORT).show()
+    private fun sendFiles(service: AccountLinkService.LocalBinder, files: List<SharedFile>) {
+        sending = true
+        Toast.makeText(this, "准备发送 ${files.size} 个分享文件…", Toast.LENGTH_SHORT).show()
         Thread({
-            var folder: File? = null
-            val result = runCatching {
-                // 每个分享独立目录 + 原始安全文件名：对端看到真实文件名，命中的同名续传语义保持一致。
-                folder = File(cacheDir, "share-${System.nanoTime()}").apply { if (!mkdirs()) error("无法创建分享缓存目录") }
-                val tmp = File(folder, name)
-                contentResolver.openInputStream(stream)?.use { input -> tmp.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024); var total = 0L
-                    while (true) {
-                        val n = input.read(buffer); if (n < 0) break
-                        total += n; if (total > MAX_SHARE_BYTES) error("文件超过4GiB")
-                        output.write(buffer, 0, n)
-                    }
-                } } ?: error("无法读取分享的文件")
-                if (tmp.length() <= 0L) error("文件为空")
-                service.sendFile(tmp)
+            var sent = 0
+            var cancelled = false
+            val failed = mutableListOf<String>()
+            for (item in files) {
+                var folder: File? = null
+                val result = runCatching {
+                    // 每个文件独立目录保留原始安全文件名；对端同名时协议自动改名，不覆盖已有文件。
+                    folder = File(cacheDir, "share-${System.nanoTime()}").apply { if (!mkdirs()) error("无法创建分享缓存目录") }
+                    val tmp = File(folder, item.name)
+                    contentResolver.openInputStream(item.uri)?.use { input -> tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024); var total = 0L
+                        while (true) {
+                            val n = input.read(buffer); if (n < 0) break
+                            total += n; if (total > MAX_SHARE_BYTES) error("文件超过4GiB")
+                            output.write(buffer, 0, n)
+                        }
+                    } } ?: error("无法读取分享的文件")
+                    if (tmp.length() <= 0L) error("文件为空")
+                    service.sendFile(tmp)
+                }
+                folder?.deleteRecursively()
+                result.onSuccess { sent++ }.onFailure { error ->
+                    val message = error.message ?: error.javaClass.simpleName
+                    failed += "${item.name}：$message"
+                    // 用户在互联页取消的是当前发送；不继续自动启动列表中的下一份。
+                    if (message.contains("发送已取消")) cancelled = true
+                }
+                if (cancelled) break
             }
-            folder?.deleteRecursively()
-            runOnUiThread { if (!isDestroyed) Toast.makeText(this, result.fold({ "分享文件已加密发送" }, { "分享发送失败：${it.message ?: it.javaClass.simpleName}" }), Toast.LENGTH_LONG).show(); finish() }
-        }, "erci-share-file").start()
+            val unsent = files.size - sent - failed.size
+            val summary = buildString {
+                append("分享完成：已发送 $sent 个")
+                if (failed.isNotEmpty()) append("，失败 ${failed.size} 个")
+                if (cancelled && unsent > 0) append("，取消后未发送 $unsent 个")
+                if (failed.isNotEmpty()) append("\n").append(failed.take(3).joinToString("\n")).append(if (failed.size > 3) "\n…其余失败见连接状态" else "")
+            }
+            runOnUiThread { if (!isDestroyed) Toast.makeText(this, summary, Toast.LENGTH_LONG).show(); finish() }
+        }, "erci-share-files").start()
+    }
+
+    @Deprecated("Block accidental exit while URI grant and background copy are in use")
+    override fun onBackPressed() {
+        if (sending) { Toast.makeText(this, "正在发送分享内容，请等待完成", Toast.LENGTH_SHORT).show(); return }
+        super.onBackPressed()
     }
 
     private fun displayName(uri: Uri): String? = runCatching {
@@ -120,7 +165,10 @@ class AccountLinkShareActivity : Activity() {
         return result.toString().ifBlank { "shared-file.bin" }
     }
 
-    private companion object { const val MAX_SHARE_BYTES = 4L * 1024 * 1024 * 1024 }
+    private companion object {
+        const val MAX_SHARE_BYTES = 4L * 1024 * 1024 * 1024
+        const val MAX_SHARE_FILES = 32
+    }
 
     override fun onDestroy() {
         if (bound) runCatching { unbindService(connection) }
