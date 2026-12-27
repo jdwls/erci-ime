@@ -73,6 +73,12 @@ class ToolEditPanelView(
         topBar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         activeHost.orientation = LinearLayout.HORIZONTAL
         activeHost.gravity = Gravity.CENTER_VERTICAL
+        // 拖动图标需要临时越出槽位绘制阴影/放大，不裁切父子层，避免标签被截断或叠到下方宫格。
+        activeHost.clipChildren = false
+        activeHost.clipToPadding = false
+        topBar.clipChildren = false
+        topBar.clipToPadding = false
+        column.clipChildren = false
         topBar.addView(activeHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)))
         val check = FrameLayout(context).apply {
             isClickable = true
@@ -143,45 +149,59 @@ class ToolEditPanelView(
                     persist()
                 }
             }
-            // M39：编辑态顶部工具可左右拖动排序；不拖动的普通点按仍是移除（保留红色−含义）。
+            // M40：拖动中不重建/移动槽位，直接 translationX 跟手；松手才按落点重排并持久化。
+            // 旧实现每次 MOVE 都 remove/add，导致图标回到槽位、重叠和跳动。
             isHapticFeedbackEnabled = false
             var dragging = false
             var downRaw = 0f
-            var currentIndex = -1
+            var startIndex = -1
+            var targetIndex = -1
+            val dragSlop = maxOf(dp(6).toFloat(), android.view.ViewConfiguration.get(context).scaledTouchSlop * 0.75f)
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         downRaw = event.rawX
                         dragging = false
-                        currentIndex = enabled.indexOf(action)
+                        startIndex = enabled.indexOf(action)
+                        targetIndex = startIndex
+                        view.translationX = 0f
                         true
                     }
                     android.view.MotionEvent.ACTION_MOVE -> {
-                        if (currentIndex < 0) return@setOnTouchListener true
-                        if (!dragging && kotlin.math.abs(event.rawX - downRaw) > dp(7)) {
+                        if (startIndex < 0) return@setOnTouchListener true
+                        val dx = event.rawX - downRaw
+                        if (!dragging && kotlin.math.abs(dx) > dragSlop) {
                             dragging = true
                             Haptics.longPress(context)
-                            view.scaleX = 1.12f; view.scaleY = 1.12f; view.elevation = dp(8).toFloat(); view.alpha = 0.9f
+                            view.scaleX = 1.10f; view.scaleY = 1.10f
+                            view.translationZ = dp(12).toFloat(); view.alpha = 0.96f
                         }
                         if (dragging) {
-                            val loc = IntArray(2); activeHost.getLocationInWindow(loc)
-                            val target = ((event.rawX - loc[0]) / dp(38).toFloat()).toInt().coerceIn(0, enabled.lastIndex)
-                            if (target != currentIndex && action in enabled) {
-                                enabled.removeAt(currentIndex)
-                                enabled.add(target, action)
-                                activeHost.removeView(view)
-                                activeHost.addView(view, target, LinearLayout.LayoutParams(dp(38), dp(46)))
-                                currentIndex = target
+                            val left = view.left.toFloat()
+                            val slot = view.width.coerceAtLeast(1).toFloat()
+                            val minShift = -left
+                            val maxShift = (activeHost.width - view.width - left).coerceAtLeast(0f)
+                            view.translationX = dx.coerceIn(minShift, maxShift)
+                            val nextTarget = ((left + view.translationX) / slot).toInt().coerceIn(0, enabled.lastIndex)
+                            if (nextTarget != targetIndex) {
+                                targetIndex = nextTarget
                                 Haptics.tap(context)
                             }
                         }
                         true
                     }
                     android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                        view.scaleX = 1f; view.scaleY = 1f; view.elevation = 0f; view.alpha = 1f
-                        if (dragging) {
-                            dragging = false
-                            persist()
+                        view.animate().cancel()
+                        view.translationX = 0f; view.scaleX = 1f; view.scaleY = 1f; view.translationZ = 0f; view.alpha = 1f
+                        val wasDragging = dragging
+                        dragging = false
+                        if (wasDragging) {
+                            if (event.actionMasked == android.view.MotionEvent.ACTION_UP &&
+                                action in enabled && startIndex in enabled.indices && targetIndex in enabled.indices &&
+                                targetIndex != startIndex) {
+                                enabled.removeAt(startIndex); enabled.add(targetIndex, action)
+                                persist()
+                            }
                         } else if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
                             view.performClick()
                         }
