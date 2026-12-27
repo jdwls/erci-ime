@@ -327,6 +327,7 @@ class AccountLinkNode(
         runCatching { socket.close() }
     }
 
+    private fun ackKey(peerId: String, transferId: String) = "$peerId|$transferId"
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     private fun validTransferId(id: String) = id.length == 32 && id.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
     private fun safeName(name: String): Boolean = name.isNotEmpty() && name.toByteArray(Charsets.UTF_8).size <= 180 && name != "." && name != ".." &&
@@ -365,7 +366,7 @@ class AccountLinkNode(
                 }
                 "file_ack" -> {
                     val a = json.decodeFromString<FileAckPayload>(bytes.toString(Charsets.UTF_8))
-                    if (a.type == "file_ack" && validTransferId(a.transfer_id)) pendingAcks[a.transfer_id]?.complete(a.offset)
+                    if (a.type == "file_ack" && validTransferId(a.transfer_id)) pendingAcks[ackKey(peer.deviceId, a.transfer_id)]?.complete(a.offset)
                 }
                 "file_chunk" -> {
                     val p = json.decodeFromString<FileChunkPayload>(bytes.toString(Charsets.UTF_8))
@@ -431,22 +432,26 @@ class AccountLinkNode(
         cancelFileRequested = false
         val peers = connections.keys.toList()
         if (peers.isEmpty()) throw IllegalStateException("没有已配对在线设备")
-        var sent = 0
-        var lastError: Throwable? = null
-        for (peerId in peers) {
-            if (cancelFileRequested) break
-            try { sendFileCore(file, peerId); sent++ } catch (t: Throwable) { lastError = t }
-            if (cancelFileRequested) break
-        }
-        if (sent == 0) {
-            if (cancelFileRequested) throw IllegalStateException("发送已取消，保留临时文件供续传")
-            throw lastError ?: IllegalStateException("没有已配对在线设备")
-        }
-        return sent
+        // 每台设备一条并行加密流；最多4条，后续设备排队，避免低内存手机线程暴涨。共享取消标志，线格式不变。
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(peers.size, 4)) { runnable -> Thread(runnable, "erci-account-file-broadcast").apply { isDaemon = true } }
+        try {
+            val futures = peers.map { peerId -> pool.submit(java.util.concurrent.Callable { sendFileCore(file, peerId) }) }
+            var sent = 0
+            var lastError: Throwable? = null
+            for (future in futures) {
+                try { future.get(); sent++ } catch (t: Throwable) { lastError = t.cause ?: t }
+            }
+            if (sent == 0) {
+                if (cancelFileRequested) throw IllegalStateException("发送已取消，保留临时文件供续传")
+                throw lastError ?: IllegalStateException("没有已配对在线设备")
+            }
+            return sent
+        } finally { pool.shutdownNow() }
     }
 
     /** 已在运行且取消标志已由外层重置后，向指定设备执行一次完整文件发送。 */
     private fun sendFileCore(file: File, targetDeviceId: String?): Long {
+        if (cancelFileRequested) throw IllegalStateException("发送已取消，保留临时文件供续传")
         val peerId = if (targetDeviceId != null) {
             targetDeviceId.takeIf { connections.containsKey(it) } ?: throw IllegalStateException("目标设备已离线，未改投其他设备")
         } else connections.entries.firstOrNull()?.key ?: throw IllegalStateException("没有已配对在线设备")
@@ -455,7 +460,7 @@ class AccountLinkNode(
         val total = file.length(); require(total in 1..MAX_FILE_BYTES) { "文件须为1字节至4GiB" }
         val sha = MessageDigest.getInstance("SHA-256"); file.inputStream().use { input -> val b = ByteArray(64 * 1024); while (true) { val n = input.read(b); if (n < 0) break; sha.update(b, 0, n) } }
         val digest = hex(sha.digest()); val tid = hex(MessageDigest.getInstance("SHA-256").digest("erci-file-v1|$name|$total|$digest".toByteArray(Charsets.UTF_8))).take(32)
-        val ack = CompletableFuture<Long>(); pendingAcks[tid] = ack
+        val ack = CompletableFuture<Long>(); val pendingKey = ackKey(peerId, tid); pendingAcks[pendingKey] = ack
         try {
             onEvent(AccountLinkEvent.FileProgress(tid, name, 0, total))
             sendEncryptedTo(peerId, "file_offer", json.encodeToString(FileOfferPayload("file_offer", tid, name, total, digest)))
@@ -471,7 +476,7 @@ class AccountLinkNode(
                 }
             }
             onEvent(AccountLinkEvent.FileSent(tid, name, total)); return total
-        } finally { pendingAcks.remove(tid) }
+        } finally { pendingAcks.remove(pendingKey, ack) }
     }
 
     /** 向全部已认证在线设备加密发送剪贴板文字；与Rust账号通道AES-256-GCM线格式一致，上限64KiB UTF-8。 */

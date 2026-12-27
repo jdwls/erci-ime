@@ -118,6 +118,7 @@ struct FileOfferPayload { #[serde(rename = "type")] kind: String, transfer_id: S
 struct FileChunkPayload { #[serde(rename = "type")] kind: String, transfer_id: String, index: u32, offset: u64, data: String }
 #[derive(Serialize, Deserialize)]
 struct FileAckPayload { #[serde(rename = "type")] kind: String, transfer_id: String, offset: u64 }
+fn ack_key(peer_id:&str, transfer_id:&str) -> String { format!("{peer_id}|{transfer_id}") }
 pub fn file_transfer_id(name:&str,size:u64,sha256:&str) -> String { let d=Sha256::digest(format!("erci-file-v1|{name}|{size}|{}",sha256.to_ascii_lowercase()).as_bytes()); hex(&d[..16]) }
 struct IncomingFile { temp: PathBuf, file: File, name: String, size: u64, sha256: String, received: u64, next_index: u32, hasher: Sha256 }
 fn valid_transfer_id(id: &str) -> bool { id.len()==32 && id.bytes().all(|b| b.is_ascii_hexdigit()) }
@@ -329,14 +330,17 @@ impl AccountLinkNode {
         let transfer_id=file_transfer_id(&name,total,&digest);
         let peers:Vec<String>=self.writers.lock().map_err(|_|"会话列表不可用".to_string())?.keys().cloned().collect();
         if peers.is_empty() { return Err("没有已配对在线设备".into()); }
+        // 每台设备一条并行加密流；共享取消标志，各设备独立ack与套接字，接收端线格式不变。
+        let results:Vec<Result<(),String>>=std::thread::scope(|scope| {
+            let handles:Vec<_>=peers.iter().map(|peer_id|{
+                let peer=peer_id.clone(); let source=path.to_path_buf(); let file_name=name.clone(); let sha=digest.clone(); let tid=transfer_id.clone();
+                scope.spawn(move||self.send_file_peer(&source,&peer,file_name,total,sha,tid))
+            }).collect();
+            handles.into_iter().map(|h|h.join().unwrap_or_else(|_|Err("发送线程异常终止".into()))).collect()
+        });
         let mut sent=0usize; let mut failures=Vec::new();
-        for peer_id in &peers {
-            if self.file_cancel.load(Ordering::SeqCst) { break; }
-            match self.send_file_peer(path,peer_id,name.clone(),total,digest.clone(),transfer_id.clone()) {
-                Ok(())=>sent+=1,
-                Err(e)=>failures.push(format!("{}：{e}",peer_id.chars().take(8).collect::<String>())),
-            }
-            if self.file_cancel.load(Ordering::SeqCst) { break; }
+        for (peer_id,outcome) in peers.iter().zip(results) {
+            match outcome { Ok(())=>sent+=1, Err(e)=>failures.push(format!("{}：{e}",peer_id.chars().take(8).collect::<String>())) }
         }
         if sent==0 {
             let msg=if self.file_cancel.load(Ordering::SeqCst) { format!("发送已取消，保留临时文件供续传{}",if failures.is_empty(){"".into()}else{format!("（{}）",failures.join("；"))}) } else { format!("文件发送失败：{}",failures.join("；")) };
@@ -351,25 +355,27 @@ impl AccountLinkNode {
         let mut buf=vec![0u8;FILE_CHUNK_BYTES];
         let mut source=File::open(path).map_err(|e|e.to_string())?;
         let (ack_tx,ack_rx)=mpsc::channel::<u64>();
-        if let Ok(mut acks)=self.file_acks.lock(){ acks.insert(transfer_id.clone(),ack_tx); }
+        // 同一文件并发发往多台时 transfer_id相同；确认队列按“对端ID|传输ID”隔离，接收端协议无需变化。
+        let ack_key=ack_key(peer_id,&transfer_id);
+        if let Ok(mut acks)=self.file_acks.lock(){ acks.insert(ack_key.clone(),ack_tx); }
         let offer=serde_json::to_vec(&FileOfferPayload{kind:"file_offer".into(),transfer_id:transfer_id.clone(),name:name.clone(),size:total,sha256:digest}).map_err(|e|e.to_string())?;
         if let Err(e)=self.send_encrypted_to(&peer_id,"file_offer",&offer){
-            if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e);
+            if let Ok(mut a)=self.file_acks.lock(){a.remove(&ack_key);} (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e);
         }
         (self.on_event)(Event::FileOffer{from_id:self.device_id.clone(),transfer_id:transfer_id.clone(),name:name.clone(),size:total});
         // 等待接收端确认续传偏移；每100ms协作检查取消，避免取消后还卡在15秒等待。
         let deadline=Instant::now()+Duration::from_secs(15);
         let start=loop {
             if self.file_cancel.load(Ordering::SeqCst) {
-                if let Ok(mut acks)=self.file_acks.lock(){ acks.remove(&transfer_id); }
+                if let Ok(mut acks)=self.file_acks.lock(){ acks.remove(&ack_key); }
                 let msg="发送已取消，保留临时文件供续传".to_string(); (self.on_event)(Event::FileError{transfer_id,message:msg.clone()}); return Err(msg);
             }
             match ack_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(off)=>break off,
                 Err(mpsc::RecvTimeoutError::Timeout)=>if Instant::now()>=deadline {
-                    if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} let msg="等待接收端确认超时/已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg);
+                    if let Ok(mut a)=self.file_acks.lock(){a.remove(&ack_key);} let msg="等待接收端确认超时/已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg);
                 },
-                Err(mpsc::RecvTimeoutError::Disconnected)=>{ if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} let msg="等待接收端确认时连接已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg); }
+                Err(mpsc::RecvTimeoutError::Disconnected)=>{ if let Ok(mut a)=self.file_acks.lock(){a.remove(&ack_key);} let msg="等待接收端确认时连接已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg); }
             }
         };
         if start>=total || start% (FILE_CHUNK_BYTES as u64)!=0 { let msg="接收端续传偏移无效".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg); }
@@ -484,7 +490,7 @@ fn hold(peer:Peer, mut reader:BufReader<TcpStream>, stream:TcpStream, local_id:&
                         Err(_)=> (event)(Event::FileError{transfer_id:"unknown".into(),message:"收到无效文件请求".into()}),
                     },
                     Ok(bytes) if env.kind=="file_ack" => if let Ok(ack)=serde_json::from_slice::<FileAckPayload>(&bytes) {
-                        if ack.kind=="file_ack" && valid_transfer_id(&ack.transfer_id) { if let Ok(mut pending)=file_acks.lock(){ if let Some(tx)=pending.remove(&ack.transfer_id){let _=tx.send(ack.offset);} } }
+                        if ack.kind=="file_ack" && valid_transfer_id(&ack.transfer_id) { if let Ok(mut pending)=file_acks.lock(){ if let Some(tx)=pending.remove(&ack_key(&env.from,&ack.transfer_id)){let _=tx.send(ack.offset);} } }
                     },
                     Ok(bytes) if env.kind=="file_chunk" => match serde_json::from_slice::<FileChunkPayload>(&bytes) {
                         Ok(payload) => receive_file_chunk(&env.from,payload,&mut incoming,event),
