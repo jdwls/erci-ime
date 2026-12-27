@@ -9,6 +9,8 @@ pub struct RustPrefs {
     pub download_dir: Option<String>,
     /// 仅保存用户明确勾选的状态；默认 false。用户可随时清除本机配置恢复默认。
     pub clipboard_auto: Option<bool>,
+    /// 加密事件历史开关；未填写默认启用，仅保存事件元数据，从不保存剪贴板明文。
+    pub history_enabled: Option<bool>,
 }
 impl RustPrefs {
     pub fn load_default() -> Self { Self::load_from(&default_path()).unwrap_or_default() }
@@ -42,7 +44,7 @@ mod tests {
     #[test]
     fn prefs_round_trip_without_password_or_clipboard_fields() {
         let dir=std::env::temp_dir().join(format!("erci-rust-prefs-{}",std::process::id())); let _=fs::remove_dir_all(&dir); fs::create_dir_all(&dir).unwrap();
-        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true)};
+        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false)};
         prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password"));
         fs::remove_file(&path).unwrap(); fs::remove_dir_all(&dir).unwrap();
     }

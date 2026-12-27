@@ -73,6 +73,7 @@ struct PairingApp {
     node: Option<Arc<AccountLinkNode>>,
     history: Arc<Mutex<Vec<crate::history::HistoryRecord>>>,
     history_note: String,
+    history_enabled: Arc<AtomicBool>,
     send_text: String,
     send_file: String,
     clip_status: Arc<Mutex<String>>,
@@ -98,10 +99,11 @@ impl PairingApp {
         let saved=crate::prefs::RustPrefs::load_default();
         let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
         let clipboard_auto=saved.clipboard_auto.unwrap_or(false);
+        let history_enabled=saved.history_enabled.unwrap_or(true);
         let tray=make_tray();
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
-            history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(),
+            history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto,
             last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
@@ -123,6 +125,7 @@ impl PairingApp {
         let history_key=crate::account::derive_key(&self.account,&self.password);
         let history_ready=Arc::new(std::sync::atomic::AtomicBool::new(false));
         let history_ready_event=history_ready.clone();
+        let history_enabled_event=self.history_enabled.clone();
         match crate::history::load_from(&crate::history::default_history_path(),&history_key){
             Ok(records)=> { self.history_note=if records.is_empty(){"尚无历史；首次成功配对后开始加密记录事件".into()}else{format!("已解密恢复 {} 条事件记录",records.len())}; if let Ok(mut h)=self.history.lock(){*h=records;} },
             Err(e)=> { self.history_note=e; if let Ok(mut h)=self.history.lock(){h.clear();} },
@@ -151,7 +154,7 @@ impl PairingApp {
                 if let Ok(mut h)=event_history.lock() {
                     let seq=h.last().map(|r|r.seq).unwrap_or(0)+1;
                     h.push(crate::history::HistoryRecord{seq,kind:kind.into(),summary:text.clone()}); if h.len()>200 { let n=h.len()-200; h.drain(..n); }
-                    if history_ready_event.load(std::sync::atomic::Ordering::SeqCst) && !text.starts_with("正在传输") {
+                    if history_enabled_event.load(std::sync::atomic::Ordering::SeqCst) && history_ready_event.load(std::sync::atomic::Ordering::SeqCst) && !text.starts_with("正在传输") {
                         let _=crate::history::save_to(&crate::history::default_history_path(),&history_key,&h);
                     }
                 }
@@ -191,7 +194,7 @@ impl PairingApp {
     }
 
     fn persist_preferences(&mut self) {
-        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clipboard_auto)};
+        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clipboard_auto),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst))};
         self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存（不含账号、密码或剪贴板内容）".into(),Err(e)=>format!("本机设置保存失败：{e}")};
     }
 
@@ -343,6 +346,10 @@ impl eframe::App for PairingApp {
                     ui.add(egui::TextEdit::singleline(&mut self.download_dir).desired_width(330.0));
                     if ui.button("保存目录").clicked(){ self.persist_preferences(); if !self.running(){ if let Ok(mut c)=self.clip_status.lock(){*c="接收目录已保存，下次开始自动配对时生效".into();} } }
                 });
+                let mut save_history_switch=self.history_enabled.load(Ordering::SeqCst);
+                if ui.checkbox(&mut save_history_switch,"保存加密事件历史（仅事件摘要，不含剪贴板明文；关闭后不再写入新事件）").changed(){
+                    self.history_enabled.store(save_history_switch,Ordering::SeqCst); self.persist_preferences();
+                }
                 if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(8.0);
                 let history=self.history.lock().map(|h|h.clone()).unwrap_or_default();
