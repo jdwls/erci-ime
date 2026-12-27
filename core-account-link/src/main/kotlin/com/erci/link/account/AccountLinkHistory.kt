@@ -18,7 +18,19 @@ class AccountLinkHistory(private val path: java.nio.file.Path, key: ByteArray) {
 
     @Synchronized fun append(record: Record) {
         val list = load().toMutableList(); list.add(record)
-        val trimmed = list.takeLast(MAX_RECORDS)
+        save(list.takeLast(MAX_RECORDS))
+    }
+
+    /** 删除一条匹配记录并重新解密/加密落盘；历史不可读或记录不存在时返回 false，不伪造成功。 */
+    @Synchronized fun delete(record: Record): Boolean {
+        val list = load().toMutableList()
+        if (!list.remove(record)) return false
+        if (list.isEmpty()) clear() else save(list)
+        return true
+    }
+
+    private fun save(records: List<Record>) {
+        val trimmed = records.takeLast(MAX_RECORDS)
         val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(this.key, "AES"), GCMParameterSpec(128, nonce))

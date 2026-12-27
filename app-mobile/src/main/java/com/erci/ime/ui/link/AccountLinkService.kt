@@ -42,6 +42,7 @@ class AccountLinkService : Service() {
         fun receivedDirectory(): java.io.File = java.io.File(getExternalFilesDir("ErciLink") ?: filesDir, "received")
         fun history(): List<AccountLinkHistory.Record> = history?.load().orEmpty()
         fun clearHistory() { history?.clear() }
+        fun deleteHistory(record: AccountLinkHistory.Record): Boolean = history?.delete(record) == true
         fun transferPercent(): Int = filePercent
         fun isTransferring(): Boolean = fileTransferring
         fun cancelFileSend() { node?.cancelFileSend() }

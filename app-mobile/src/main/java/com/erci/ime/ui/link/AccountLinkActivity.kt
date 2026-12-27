@@ -252,11 +252,20 @@ class AccountLinkActivity : Activity() {
             if (sig != historySignature && ::historyHost.isInitialized) {
                 historySignature = sig; historyHost.removeAllViews()
                 if (records.isEmpty()) historyHost.addView(TextView(this).apply { text = "暂无历史。收发成功的文字与文件会加密保存在本机。"; textSize = 13f; setTextColor(palette.panelSecondary); setPadding(dp(4), dp(8), dp(4), dp(8)) })
-                for (r in records.asReversed().take(30)) {
+                for (index in records.indices.reversed().take(30)) {
+                    val r = records[index]
                     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(8), dp(4), dp(8)) }
                     val label = (if (r.direction == "IN") "收到" else "发出") + if (r.kind == "clipboard") "文字：${r.text.take(36)}" else "文件：${r.name}（${r.bytes}字节）" + if (r.direction == "IN" && r.text.isNotEmpty()) "\n${r.text}" else ""
                     row.addView(TextView(this).apply { text = label; textSize = 13f; setTextColor(palette.panelText); maxLines = 4 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                     if (r.kind == "clipboard") row.addView(TextView(this).apply { text = "复制回放"; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.accentText); setPadding(dp(10), dp(7), dp(6), dp(7)); setOnClickListener { getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("ErciLink历史", r.text)); this@AccountLinkActivity.error.text = "已复制到剪贴板"; this@AccountLinkActivity.error.setTextColor(palette.accentText); this@AccountLinkActivity.error.visibility = View.VISIBLE } })
+                    row.addView(TextView(this).apply { text = "删除"; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary); setPadding(dp(8), dp(7), dp(6), dp(7)); setOnClickListener {
+                        if (service.deleteHistory(r)) {
+                            historySignature = null; tick()
+                            this@AccountLinkActivity.error.text = "已删除该条历史并重新加密保存"; this@AccountLinkActivity.error.setTextColor(palette.accentText); this@AccountLinkActivity.error.visibility = View.VISIBLE
+                        } else {
+                            this@AccountLinkActivity.error.text = "记录已不存在或加密历史不可读，未修改"; this@AccountLinkActivity.error.visibility = View.VISIBLE
+                        }
+                    } })
                     historyHost.addView(row)
                 }
             }
