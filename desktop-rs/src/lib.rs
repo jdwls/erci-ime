@@ -2,6 +2,7 @@
 pub mod account;
 pub mod prefs;
 pub mod history;
+pub mod clipboard_sync;
 #[cfg(windows)]
 pub mod instance;
 #[cfg(feature = "gui")]

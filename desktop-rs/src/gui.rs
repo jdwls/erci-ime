@@ -79,9 +79,7 @@ struct PairingApp {
     clip_status: Arc<Mutex<String>>,
     received: Arc<Mutex<String>>,
     clipboard: Option<arboard::Clipboard>,
-    clipboard_auto: bool,
-    last_clipboard: String,
-    last_incoming: String,
+    clip_sync: crate::clipboard_sync::ClipboardSyncState,
     activation: Arc<std::sync::atomic::AtomicBool>,
     download_dir: String,
     prefs_note: String,
@@ -99,14 +97,16 @@ impl PairingApp {
         let saved=crate::prefs::RustPrefs::load_default();
         let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
         let clipboard_auto=saved.clipboard_auto.unwrap_or(false);
+        let mut clipboard=arboard::Clipboard::new().ok();
+        let baseline=if clipboard_auto {clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};
+        let clip_sync=crate::clipboard_sync::ClipboardSyncState::new(clipboard_auto,baseline.as_deref());
         let history_enabled=saved.history_enabled.unwrap_or(true);
         let tray=make_tray();
         Self { account: String::new(), password: String::new(), error: None,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard: arboard::Clipboard::new().ok(), clipboard_auto,
-            last_clipboard: String::new(), last_incoming: String::new(), activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -195,39 +195,32 @@ impl PairingApp {
     }
 
     fn persist_preferences(&mut self) {
-        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clipboard_auto),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst))};
+        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst))};
         self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存（不含账号、密码或剪贴板内容）".into(),Err(e)=>format!("本机设置保存失败：{e}")};
     }
 
     /// 双向系统剪贴板桥：自动模式才轮询；远端写入后同步基线，防回环。只同步纯文本。
     fn pump_system_clipboard(&mut self) {
         let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
-        if !incoming.is_empty() && incoming!=self.last_incoming {
-            self.last_incoming=incoming.clone();
-            if self.clipboard_auto {
-                match self.clipboard.as_mut() {
-                    Some(cb) => match cb.set_text(incoming.clone()) {
-                        Ok(())=>{self.last_clipboard=incoming.clone();if let Ok(mut s)=self.clip_status.lock(){*s="已自动写入本机系统剪贴板（远端加密文字）".into();}}
-                        Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("写入系统剪贴板失败：{e}");},
-                    },
-                    None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，仅显示收到的文字".into();},
-                }
+        if let Some(write)=self.clip_sync.remote_to_write(&incoming) {
+            match self.clipboard.as_mut() {
+                Some(cb) => match cb.set_text(write.clone()) {
+                    Ok(())=>{self.clip_sync.confirm_remote_written(&incoming);if let Ok(mut s)=self.clip_status.lock(){*s="已自动写入本机系统剪贴板（远端加密文字）".into();}}
+                    Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("写入系统剪贴板失败：{e}");},
+                },
+                None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，仅显示收到的文字".into();},
             }
         }
-        if !self.clipboard_auto { return; }
+        if !self.clip_sync.enabled() { return; }
         let Some(node)=self.node.as_ref() else {return};
         let Some(cb)=self.clipboard.as_mut() else {return};
-        match cb.get_text() {
-            Ok(text) if !text.is_empty() && text.len()<=64*1024 && text!=self.last_clipboard => {
-                self.last_clipboard=text.clone();
-                // 忽略由本窗刚写入的远端内容（即使系统做了换行规范化）。
-                if text.replace("\r\n","\n")==self.last_incoming {return;}
-                match node.send_clipboard(&text) {
+        if let Ok(text)=cb.get_text() {
+            if let Some(outgoing)=self.clip_sync.local_to_send(&text) {
+                match node.send_clipboard(&outgoing) {
                     Ok(_)=>if let Ok(mut s)=self.clip_status.lock(){*s="检测到本机剪贴板新文字，已加密发送".into();},
                     Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("自动发送失败：{e}");},
                 }
             }
-            _=>{}
         }
     }
 }
@@ -296,11 +289,12 @@ impl eframe::App for PairingApp {
                 ui.separator();
                 ui.add_space(8.0);
                 ui.label(RichText::new("加密文字同步（AES-256-GCM）").size(15.0).strong().color(Color32::from_rgb(20, 32, 51)));
-                let mut auto_changed=false;
-                if ui.add_enabled(self.clipboard.is_some() && self.running(), egui::Checkbox::new(&mut self.clipboard_auto, "自动同步系统剪贴板（只同步纯文本，默认关闭；复制密码前请先关闭）")).changed() { auto_changed=true; }
+                let mut auto_requested=self.clip_sync.enabled();
+                let auto_changed=ui.add_enabled(self.clipboard.is_some() && self.running(), egui::Checkbox::new(&mut auto_requested, "自动同步系统剪贴板（只同步纯文本，默认关闭；复制密码前请先关闭）")).changed();
                 if auto_changed {
-                    if let Some(cb)=self.clipboard.as_mut() { self.last_clipboard=cb.get_text().unwrap_or_default(); }
-                    if let Ok(mut c)=self.clip_status.lock(){*c=if self.clipboard_auto {"自动同步已开启：已记录当前剪贴板为基线，之后的新文字才发送".into()}else{"自动同步已关闭，仍可手动发送".into()};}
+                    let baseline=if auto_requested {self.clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};
+                    self.clip_sync.set_enabled(auto_requested,baseline.as_deref());
+                    if let Ok(mut c)=self.clip_status.lock(){*c=if self.clip_sync.enabled() {"自动同步已开启：已记录当前剪贴板为基线，之后的新文字才发送".into()}else{"自动同步已关闭，仍可手动发送".into()};}
                     self.persist_preferences();
                 }
                 ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(Color32::from_rgb(8,117,108)));
@@ -375,7 +369,7 @@ impl eframe::App for PairingApp {
                     });
                 });
                 if let Some(recalled)=recall {
-                    self.last_clipboard=recalled.clone();
+                    self.clip_sync.remember_recalled(&recalled);
                     match self.clipboard.as_mut(){Some(c)=>match c.set_text(recalled){Ok(_)=>if let Ok(mut s)=self.clip_status.lock(){*s="已从加密历史恢复文字到本机剪贴板（已设基线，避免自动回传给对方）".into();},Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("历史文字写回系统剪贴板失败：{e}");}},None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，无法恢复历史文字".into();}}
                 }
             });
