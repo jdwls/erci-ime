@@ -26,6 +26,28 @@ class PinyinTypoCorrectorTest {
             PinyinTypoCorrector.corrections("nihaoa").first { it.query == "nihao" }.cost)
     }
 
+    @Test fun `fuzzy toggles control rules and disabled rules cannot slip back through generic typo paths`() {
+        val onlyZL = setOf("z_zh")
+        assertTrue("zhongguo" in PinyinTypoCorrector.corrections("zongguo", onlyZL).map { it.query })
+        assertFalse("zhongguo" in PinyinTypoCorrector.corrections("zongguo", emptySet()).map { it.query })
+        assertTrue("chifan" in PinyinTypoCorrector.corrections("cifan", setOf("c_ch")).map { it.query })
+        assertFalse("chifan" in PinyinTypoCorrector.corrections("cifan", emptySet()).map { it.query })
+        assertTrue("shijian" in PinyinTypoCorrector.corrections("sijian", setOf("s_sh")).map { it.query })
+        assertFalse("shijian" in PinyinTypoCorrector.corrections("sijian", emptySet()).map { it.query })
+        assertTrue("hufa" in PinyinTypoCorrector.corrections("fufa", setOf("h_f")).map { it.query })
+        assertFalse("hufa" in PinyinTypoCorrector.corrections("fufa", emptySet()).map { it.query })
+        assertTrue("nailao" in PinyinTypoCorrector.corrections("lailao", setOf("n_l")).map { it.query })
+        assertFalse("nailao" in PinyinTypoCorrector.corrections("lailao", emptySet()).map { it.query })
+        assertTrue("renmin" in PinyinTypoCorrector.corrections("lenmin", setOf("r_l")).map { it.query })
+        assertTrue("zhang" in PinyinTypoCorrector.corrections("zhan", setOf("an_ang")).map { it.query })
+        assertFalse("zhang" in PinyinTypoCorrector.corrections("zhan", emptySet()).map { it.query })
+        assertTrue("cheng" in PinyinTypoCorrector.corrections("chen", setOf("en_eng")).map { it.query })
+        assertFalse("cheng" in PinyinTypoCorrector.corrections("chen", emptySet()).map { it.query })
+        assertTrue("ping" in PinyinTypoCorrector.corrections("pin", setOf("in_ing")).map { it.query })
+        assertFalse("ping" in PinyinTypoCorrector.corrections("pin", emptySet()).map { it.query })
+        assertTrue(AssociativeSuggester.normalizeQuery("zongguo").isNotEmpty())
+    }
+
     @Test fun `extra key deletion is lower priority than more plausible missing key and noise is bounded`() {
         assertTrue("nihao" in PinyinTypoCorrector.corrections("nihaoa").map { it.query })
         assertTrue(PinyinTypoCorrector.corrections("nihao").none { it.query == "nihao" })

@@ -128,6 +128,15 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8f).toInt() },
         )
+        content.addView(
+            buildActionGroup(palette, R.string.settings_fuzzy_title, R.string.settings_fuzzy_desc) {
+                startActivity(Intent(this, FuzzyPinyinActivity::class.java))
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8f).toInt() },
+        )
 
         content.addView(sectionHeader(palette, R.string.settings_section_memory))
         content.addView(buildActionGroup(palette, R.string.settings_memory_title, R.string.settings_memory_desc) {

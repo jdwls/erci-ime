@@ -227,6 +227,15 @@
     <string name="settings_memory_title">本地记忆库</string>
     <string name="settings_memory_desc">自动记住常用号码/账号/密码（加密保存）；管理、改名或删除。</string>
     <string name="settings_memory_open">打开记忆库</string>
+    <string name="settings_fuzzy_title">模糊拼音</string>
+    <string name="settings_fuzzy_desc">按你的口音选择模糊音，提高错拼纠错命中；关闭的规则不会参与纠错。</string>
+    <string name="fuzzy_pinyin_title">模糊拼音</string>
+    <string name="fuzzy_initial">声母</string>
+    <string name="fuzzy_final">韵母</string>
+    <string name="fuzzy_all_on">全部开启</string>
+    <string name="fuzzy_reset">恢复默认</string>
+    <string name="fuzzy_state_on">已开启</string>
+    <string name="fuzzy_state_off">已关闭</string>
     <string name="settings_section_keyboard_size">键盘尺寸</string>
     <string name="settings_size_title">键盘整体大小</string>
     <string name="settings_size_desc">调整键盘高度与候选栏比例，立即生效并持久保存；标准为 100%。</string>

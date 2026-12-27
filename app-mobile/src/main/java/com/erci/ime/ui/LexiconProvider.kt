@@ -104,10 +104,12 @@ class LexiconProvider(context: Context) {
             }
             // M19 错拼纠错：对长度 >=3 的拼音做一次相邻换位/漏键/错键（键盘邻键）纠正，
             // 找到真实词条就返回真实候选，不把猜测词上屏。纠错结果按原始前缀做小型 LRU 缓存。
-            typoCache[prefix]?.let { cached -> if (cached.isNotEmpty()) return cached }
-            val corrected = correctTypo(prefix, limit)
+            val enabledFuzzy = FuzzyPinyinSettings.enabledIds(appContext)
+            val cacheKey = prefix + "|" + enabledFuzzy.sorted().joinToString(",")
+            typoCache[cacheKey]?.let { cached -> if (cached.isNotEmpty()) return cached }
+            val corrected = correctTypo(prefix, limit, enabledFuzzy)
             if (typoCache.size >= 96) typoCache.remove(typoCache.keys.first())
-            typoCache[prefix] = corrected
+            typoCache[cacheKey] = corrected
             if (corrected.isNotEmpty()) return corrected
             val associative = suggester?.suggest(prefix, limit).orEmpty()
             candidatePinyin = associative.associate { it.word to it.pinyin }
@@ -138,11 +140,11 @@ class LexiconProvider(context: Context) {
      * 分层探测词典。只采用首个有真实词条的代价层，并在同一层内按词频合并多个纠正结果，
      * 不再被枚举顺序里碰巧先命中的泛泛短词抢占。候选始终来自真实词库，原输入仍由联想层保留。
      */
-    private fun correctTypo(prefix: String, limit: Int): List<String> {
+    private fun correctTypo(prefix: String, limit: Int, enabledFuzzy: Set<String>): List<String> {
         val current = lexicon ?: return emptyList()
         var bestCost = Double.MAX_VALUE
         val hits = LinkedHashMap<String, Entry>()
-        for (correction in PinyinTypoCorrector.corrections(prefix)) {
+        for (correction in PinyinTypoCorrector.corrections(prefix, enabledFuzzy)) {
             if (correction.cost > bestCost) break
             val entries = try { current.lookup(correction.query, limit) } catch (_: Exception) { emptyList() }
             if (entries.isEmpty()) continue

@@ -36,6 +36,12 @@
             android:label="@string/memory_manager_title"
             android:theme="@style/ErciSettingsTheme" />
 
+        <activity
+            android:name=".ui.settings.FuzzyPinyinActivity"
+            android:exported="false"
+            android:label="@string/fuzzy_pinyin_title"
+            android:theme="@style/ErciSettingsTheme" />
+
         <service
             android:name=".ErciImeService"
             android:exported="true"
