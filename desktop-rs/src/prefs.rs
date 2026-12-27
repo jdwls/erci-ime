@@ -11,6 +11,8 @@ pub struct RustPrefs {
     pub clipboard_auto: Option<bool>,
     /// 加密事件历史开关；未填写默认启用，仅保存事件元数据，从不保存剪贴板明文。
     pub history_enabled: Option<bool>,
+    /// 其他设备在配对时看到的本机名称；不改设备ID/KDF身份，不保存账号或密码。
+    pub device_name: Option<String>,
 }
 impl RustPrefs {
     pub fn load_default() -> Self { Self::load_from(&default_path()).unwrap_or_default() }
@@ -31,6 +33,11 @@ impl RustPrefs {
         default_download_dir()
     }
 }
+/// 去除控制字符，最多保留64个字符；全空则回退Windows主机名，配对有效。
+pub fn effective_device_name(preferred:&str)->String {
+    let clean:String=preferred.trim().chars().filter(|c|!c.is_control()).take(64).collect::<String>().trim().to_string();
+    if !clean.is_empty(){return clean;} std::env::var("COMPUTERNAME").unwrap_or_else(|_|"Windows PC".into())
+}
 pub fn default_download_dir()->PathBuf {
     std::env::var("USERPROFILE").or_else(|_|std::env::var("HOME")).map(PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("Downloads").join("ErciLink")
 }
@@ -44,8 +51,8 @@ mod tests {
     #[test]
     fn prefs_round_trip_without_password_or_clipboard_fields() {
         let dir=std::env::temp_dir().join(format!("erci-rust-prefs-{}",std::process::id())); let _=fs::remove_dir_all(&dir); fs::create_dir_all(&dir).unwrap();
-        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false)};
-        prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password"));
+        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false),device_name:Some("我的 Windows 电脑".into())};
+        prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password")); assert_eq!(effective_device_name("  我的\n电脑\0  "),"我的电脑"); assert!(!effective_device_name("").is_empty());
         fs::remove_file(&path).unwrap(); fs::remove_dir_all(&dir).unwrap();
     }
 }

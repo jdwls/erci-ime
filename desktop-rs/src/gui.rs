@@ -82,6 +82,7 @@ struct PairingApp {
     clip_sync: crate::clipboard_sync::ClipboardSyncState,
     activation: Arc<std::sync::atomic::AtomicBool>,
     download_dir: String,
+    device_name: String,
     prefs_note: String,
     tray: Option<TrayState>,
     allow_exit: bool,
@@ -96,6 +97,7 @@ impl PairingApp {
         cc.egui_ctx.set_visuals(visuals);
         let saved=crate::prefs::RustPrefs::load_default();
         let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
+        let device_name=crate::prefs::effective_device_name(saved.device_name.as_deref().unwrap_or(""));
         let clipboard_auto=saved.clipboard_auto.unwrap_or(false);
         let mut clipboard=arboard::Clipboard::new().ok();
         let baseline=if clipboard_auto {clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};
@@ -106,7 +108,7 @@ impl PairingApp {
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, prefs_note: String::new(), tray, allow_exit:false }
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -130,7 +132,7 @@ impl PairingApp {
             Ok(records)=> { self.history_note=if records.is_empty(){"尚无历史；首次成功配对后开始加密记录事件".into()}else{format!("已解密恢复 {} 条事件记录",records.len())}; if let Ok(mut h)=self.history.lock(){*h=records;} },
             Err(e)=> { self.history_note=e; if let Ok(mut h)=self.history.lock(){h.clear();} },
         }
-        let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
+        let host = crate::prefs::effective_device_name(&self.device_name);
         let creds = Credentials::new(&self.account, &self.password);
         let incoming_dir = if self.download_dir.trim().is_empty() { crate::prefs::default_download_dir() } else { std::path::PathBuf::from(self.download_dir.trim()) };
         let node = AccountLinkNode::new(creds, &host, "windows", crate::account::ACCOUNT_LINK_TCP_PORT, crate::account::ACCOUNT_LINK_UDP_PORT, None,
@@ -195,7 +197,7 @@ impl PairingApp {
     }
 
     fn persist_preferences(&mut self) {
-        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst))};
+        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst)),device_name:Some(crate::prefs::effective_device_name(&self.device_name))};
         self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存（不含账号、密码或剪贴板内容）".into(),Err(e)=>format!("本机设置保存失败：{e}")};
     }
 
@@ -348,8 +350,18 @@ impl eframe::App for PairingApp {
                     ui.add(egui::TextEdit::singleline(&mut self.download_dir).desired_width(330.0));
                     if ui.button("保存目录").clicked(){ self.persist_preferences(); if !self.running(){ if let Ok(mut c)=self.clip_status.lock(){*c="接收目录已保存，下次开始自动配对时生效".into();} } }
                 });
+                ui.horizontal(|ui|{
+                    ui.label("设备名称");
+                    ui.add(egui::TextEdit::singleline(&mut self.device_name).desired_width(330.0));
+                    if ui.button("保存名称").clicked(){
+                        self.device_name=crate::prefs::effective_device_name(&self.device_name);
+                        self.persist_preferences();
+                        if !self.running(){if let Ok(mut c)=self.clip_status.lock(){*c="设备名称已保存；下次开始自动配对时向对端公布".into();}}
+                    }
+                });
+                ui.label("设备名称最多64字符；不改设备ID和账号密钥；正在运行时停止后重新开始生效。");
                 let mut save_history_switch=self.history_enabled.load(Ordering::SeqCst);
-                if ui.checkbox(&mut save_history_switch,"保存加密事件历史（仅事件摘要，不含剪贴板明文；关闭后不再写入新事件）").changed(){
+                if ui.checkbox(&mut save_history_switch,"保存加密事件历史（摘要+入站≤2KB正文加密保存；关闭后不再写入新事件）").changed(){
                     self.history_enabled.store(save_history_switch,Ordering::SeqCst); self.persist_preferences();
                 }
                 if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
