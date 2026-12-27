@@ -14,6 +14,7 @@ kotlin {
 dependencies {
     // 协议内核：加密/帧/握手/分块等一律走 :core-protocol（ADR §2.9）
     implementation(project(":core-protocol"))
+    implementation(project(":core-account-link"))
 
     // Compose Desktop（ADR §2.1）
     implementation(compose.desktop.currentOs)

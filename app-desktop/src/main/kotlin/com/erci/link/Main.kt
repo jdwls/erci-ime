@@ -17,7 +17,7 @@ import com.erci.link.ui.TrayController
 import kotlin.system.exitProcess
 
 /** 版本号：与 DOB-10 约定一致，App 版本 MAJOR.MINOR.PATCH。 */
-const val APP_VERSION: String = "0.1.0"
+const val APP_VERSION: String = "0.1.43"
 
 /**
  * ErciLink 桌面端入口。

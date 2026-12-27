@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // M42 起每次发布同步递增：versionName 为对外语义版本，versionCode 单调整数。
-        versionCode = 1042
-        versionName = "0.1.42"
+        versionCode = 1043
+        versionName = "0.1.43"
     }
 
     /**
@@ -57,6 +57,7 @@ android {
 
 dependencies {
     implementation(project(":core-engine"))
+    implementation(project(":core-account-link"))
     // M3 语音：:asr 提供 AIDL 与 AsrService（android:process=":asr"），主进程只绑定不加载模型。
     implementation(project(":asr"))
 }

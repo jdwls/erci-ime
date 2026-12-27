@@ -71,7 +71,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import com.erci.link.account.AccountCredentials
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.erci.link.APP_VERSION
@@ -247,7 +249,9 @@ private fun DevicesScreen(
     var manualOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 32.dp, vertical = 24.dp)) {
-        ScreenTitle("设备", "同一局域网内，手机扫码或输入互联码即可与本机配对。剪贴板与文件离开设备前均已端到端加密。")
+        ScreenTitle("设备", "同一局域网内，可使用账号和密码自动认证配对；剪贴板与文件离开设备前均已端到端加密。")
+        AccountPasswordPairingPanel(rt)
+        Spacer(Modifier.height(16.dp))
         status.error?.let {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -500,6 +504,38 @@ private fun FilePromptDialog(p: FilePrompt, onAnswer: (Boolean) -> Unit) {
         confirmButton = { Button(onClick = { onAnswer(true) }, colors = ButtonDefaults.buttonColors(containerColor = Ok)) { Text("接收并保存") } },
         dismissButton = { OutlinedButton(onClick = { onAnswer(false) }) { Text("拒绝", color = Bad) } },
     )
+}
+
+/** 手机/桌面共用账号密码自动配对（无二维码、无6位码）。 */
+@Composable
+private fun AccountPasswordPairingPanel(rt: AppRuntime) {
+    var account by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val status by rt.accountStatus.collectAsState()
+    Panel("账号密码自动配对（无需扫码/互联码）") {
+        Text("在同一 Wi-Fi 的 Windows 桌面与 Android 手机填写相同账号、密码，自动发现并完成双向认证。密码仅保留在内存用于本机派生，不上传、不写入磁盘或日志。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(account, { account = it.take(64); error = null }, label = { Text("账号") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(password, { password = it.take(128); error = null }, label = { Text("密码（至少8位）") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.weight(1f))
+        }
+        error?.let { Text(it, color = Bad, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = {
+                if (rt.accountStatus.value == "已停止自动配对" || rt.accountStatus.value.startsWith("尚未开启")) {
+                    error = rt.startAccountLink(account, password)
+                    if (error == null) password = ""
+                } else { rt.stopAccountLink(); password = ""; error = null }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Brand)) {
+                Text(if (rt.accountStatus.value.startsWith("已停止") || rt.accountStatus.value.startsWith("尚未开启")) "开始自动配对" else "停止自动配对")
+            }
+            Spacer(Modifier.width(14.dp))
+            Text(status, color = if (status.startsWith("认证未通过")) Bad else Ok, fontSize = 13.sp)
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 剪贴板

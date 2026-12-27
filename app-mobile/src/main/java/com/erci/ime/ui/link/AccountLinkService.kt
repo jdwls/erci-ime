@@ -1,0 +1,113 @@
+package com.erci.ime.ui.link
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.os.Binder
+import android.os.Build
+import android.os.IBinder
+import com.erci.ime.R
+import com.erci.link.account.AccountCredentials
+import com.erci.link.account.AccountLinkEvent
+import com.erci.link.account.AccountLinkNode
+import java.util.UUID
+
+/** Android 端按需前台服务：只有用户点“开始自动配对”才联网/监听，不进入输入法首帧。 */
+class AccountLinkService : Service() {
+    inner class LocalBinder : Binder() {
+        fun statusText(): String = status
+        fun isActive(): Boolean = node != null
+        fun stopPairing() = this@AccountLinkService.stopPairing()
+    }
+
+    @Volatile private var status = "尚未开启"
+    private var node: AccountLinkNode? = null
+    private val binder = LocalBinder()
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForeground()
+        if (intent?.action == ACTION_STOP) {
+            stopPairing()
+            return START_NOT_STICKY
+        }
+        val account = intent?.getStringExtra(EXTRA_ACCOUNT).orEmpty()
+        val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
+        val invalid = AccountLinkNode.validate(account, password)
+        if (invalid != null) {
+            status = invalid
+            stopPairing()
+            return START_NOT_STICKY
+        }
+        node?.stop()
+        val name = listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ").take(48)
+        val created = AccountLinkNode(
+            AccountCredentials(account, password),
+            localName = name.ifBlank { "Android" },
+            platform = "android",
+            onEvent = ::onNodeEvent,
+        )
+        val result = created.start()
+        status = result.fold(
+            onSuccess = { "正在同一局域网寻找同一账号的设备…" },
+            onFailure = { "启动失败：${it.message ?: "端口被占用或网络不可用"}" },
+        )
+        node = if (result.isSuccess) created else null.also { created.stop() }
+        updateNotification(status)
+        return START_NOT_STICKY
+    }
+
+    private fun onNodeEvent(event: AccountLinkEvent) {
+        status = when (event) {
+            is AccountLinkEvent.Listening -> "正在同一局域网寻找同一账号的设备…"
+            is AccountLinkEvent.Paired -> "已配对：${event.peer.name}（${event.peer.platform}）"
+            is AccountLinkEvent.AuthenticationFailed -> "认证未通过：请确认两端账号、密码完全一致"
+            is AccountLinkEvent.Disconnected -> "对方已断开，继续自动寻找设备…"
+            is AccountLinkEvent.Error -> "网络提示：${event.message}"
+        }
+        updateNotification(status)
+    }
+
+    private fun stopPairing() {
+        node?.stop(); node = null
+        status = "已停止自动配对"
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        node?.stop(); node = null
+        super.onDestroy()
+    }
+
+    private fun ensureForeground() {
+        val channelId = "erci_account_link"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            (getSystemService(NotificationManager::class.java)).createNotificationChannel(
+                NotificationChannel(channelId, "ErciLink 自动配对", NotificationManager.IMPORTANCE_LOW).apply { description = "仅在主动开启跨设备自动配对时运行" })
+        }
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            Notification.Builder(this, channelId) else @Suppress("DEPRECATION") Notification.Builder(this)
+        val built = notification.setSmallIcon(R.mipmap.ic_launcher).setContentTitle("ErciLink 自动配对")
+            .setContentText(status).setOngoing(true).build()
+        startForeground(NOTIF_ID, built)
+    }
+
+    private fun updateNotification(text: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID,
+                Notification.Builder(this, "erci_account_link").setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("ErciLink 自动配对").setContentText(text).setOngoing(true).build())
+        }
+    }
+
+    companion object {
+        const val EXTRA_ACCOUNT = "erci.link.account"
+        const val EXTRA_PASSWORD = "erci.link.password"
+        const val ACTION_STOP = "com.erci.ime.link.STOP_ACCOUNT_PAIRING"
+        private const val NOTIF_ID = 47833
+    }
+}

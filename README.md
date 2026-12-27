@@ -1,6 +1,6 @@
 # 二词输入法 · Erci IME
 
-离线优先的 Android 中文输入法项目，同时包含 ErciLink 桌面端互联代码与本地词库构建工具。手机端应用 ID 为 `com.erci.ime`，当前版本 `v0.1.41`（Android `versionName=0.1.41`、`versionCode=1041`）。每次发布必须同步更新本版本号、`app-mobile/build.gradle.kts` 与设置页后备版本，并在发布前核对 APK badging；不得只递增 M 里程碑而沿用旧版本号。
+离线优先的 Android 中文输入法项目，同时包含 ErciLink 桌面端互联代码与本地词库构建工具。手机端应用 ID 为 `com.erci.ime`，桌面端版本 `0.1.43`。当前版本 `v0.1.43`（Android `versionName=0.1.43`、`versionCode=1043`）。每次发布必须同步更新本版本号、`app-mobile/build.gradle.kts` 与设置页后备版本，并在发布前核对 APK badging；不得只递增 M 里程碑而沿用旧版本号。
 
 > 本仓库是 2026-12-27 的 **M40** 工作快照，当前推荐 Release 为 `v0.1.0-m40-toolbar-drag`。M40 修复工具编辑拖动：原图标随手指 continuous translationX 跟手，松手才重排保存，取消不改序，并关闭裁切避免重叠。包含 M39 两排横滑候选、联想×、删除后联想回退、换行清联想、联想词频、128精确候选、字母滑选、删除上滑清空、记忆双页及全部历史整改。M28 将离线语音改为 **FunASR Paraformer-zh** 并装入自编译最小 ONNX Runtime，仍分 **arm64-v8a 真机**与 **x86_64 模拟器**两包；M30–M33 继续交付全拼首字母简拼（zmy→怎么样）、用过的字词跨别名置顶、手写识别成功自动清可见墨迹、26键手写提高触发门槛、错误拼音分层纠错、长按删除键连续删除，以及完整拼音精确整词优先（ru→如、入…先于如果、如何）。语音模拟器解码有实测，arm64真机仍无实体机验收；各轮边界见 `docs/m28/`、`docs/m30/`–`docs/m33/`。
 
@@ -67,12 +67,12 @@ M27 两种变体均构建成功、lint 为 0 errors / 68 warnings（多出的是
 
 ## 下载调试包
 
-**当前唯一推荐正式发布：`v0.1.41`**，Android `versionName=0.1.41`、`versionCode=1041`，含 M28–M41 全部功能（语音/排序/交互/记忆/设置/模糊拼音/工具拖拽跟手/单字母仅常用单字）。不要再从旧发布页下载。两份 APK 均为调试签名，不应当作商店正式签名包。
+**当前唯一推荐正式发布：`v0.1.43`**，Android `versionName=0.1.43`、`versionCode=1043`，桌面 `APP_VERSION=0.1.43`。含 M28–M43 全部输入法整改，以及 M45 账号＋密码自动发现/双向认证配对（不做六位码、不扫码、不申请相机）；账号通道目前只完成配对在线状态，不含剪贴板/文件内容。不要再从旧发布页下载。两份 APK 均为调试签名，不应当作商店正式签名包。
 
-| 适用设备 | v0.1.41 下载资产 | 大小 | SHA-256 |
+| 适用设备 | v0.1.43 下载资产 | 大小 | SHA-256 |
 |---|---|---:|---|
-| arm64-v8a 真机 | `app-mobile-device-debug.apk` | 24,211,042 B（23.09 MiB） | `DC4889B43DB251DF7A7B9B6E270063F9FC9986498BD8193B773E1E507B753F27` |
-| x86_64 模拟器 | `app-mobile-emulator-debug.apk` | 24,529,860 B（23.39 MiB） | `B785C6C586868AA8B8B5B9758BB0895C04D6C3E99BDC9772FF7129B62CFCE092` |
+| arm64-v8a 真机 | `app-mobile-device-debug.apk` | 24,490,041 B（23.36 MiB） | `45AF34806B553EFBE477FCB92E8658684F192FB9FE79FE73087CE2FA82AC03DD` |
+| x86_64 模拟器 | `app-mobile-emulator-debug.apk` | 24,808,859 B（23.66 MiB） | `030AC292DEA72BB1889C8C55697BC42E18CCAFE79CF0BE424EA548A06F20F071` |
 
 首次语音使用的模型归档继续放在历史预发布资产 `v0.1.0-m28-funasr-slim/paraformer-zh-int8-ort-m28.tar.bz2`（226,801,876 B，SHA-256 `84EBF76844FBA589B6A399D76BA154B386BB62F1EF59FCFE0D7B588ADE39AEDB`），应用内下载URL未改。M27/M26历史包仅用于回归追溯。M33 全量规则：完整拼音精确命中的词优先于更长前缀词（实际词库 `ru → 如、入、汝、乳、儒…`），其上是用户用过的字词按个人次数置顶；无精确前缀时才进入简拼、声母兜底或纠错。
 

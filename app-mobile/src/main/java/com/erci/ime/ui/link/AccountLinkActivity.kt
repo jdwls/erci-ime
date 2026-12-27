@@ -1,0 +1,168 @@
+package com.erci.ime.ui.link
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.erci.ime.ui.theme.ThemePalette
+import com.erci.ime.ui.theme.ThemeRepository
+import com.erci.link.account.AccountCredentials
+import com.erci.link.account.AccountLinkNode
+
+/** 账号密码自动配对页（不提供六位码/二维码，不申请相机）。 */
+class AccountLinkActivity : Activity() {
+    private lateinit var palette: ThemePalette
+    private lateinit var account: EditText
+    private lateinit var password: EditText
+    private lateinit var action: TextView
+    private lateinit var status: TextView
+    private lateinit var error: TextView
+    private var binder: AccountLinkService.LocalBinder? = null
+    private var bound = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            binder = service as? AccountLinkService.LocalBinder
+            bound = true
+            tick()
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { binder = null; bound = false }
+    }
+    private val poll = object : Runnable {
+        override fun run() {
+            tick(); if (bound) handler.postDelayed(this, 450)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        palette = ThemeRepository.current(this)
+        window.setBackgroundDrawable(GradientDrawable().apply {
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            colors = intArrayOf(palette.panelBg, palette.panelHeader, palette.panelBg)
+        })
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = palette.panelBg
+            window.navigationBarColor = palette.panelBg
+            window.decorView.systemUiVisibility = if (palette.isDark) 0 else (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(6)); minimumHeight = dp(58) }
+        bar.addView(TextView(this).apply {
+            text = "‹"; textSize = 34f; includeFontPadding = false; gravity = Gravity.CENTER; setTextColor(palette.panelText)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(palette.panelCard); setStroke(dp(1), palette.panelCardStroke) }
+            contentDescription = "返回"; setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        bar.addView(TextView(this).apply { text = "跨设备自动配对"; textSize = 21f; includeFontPadding = false; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); gravity = Gravity.CENTER; setTextColor(palette.panelText) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(View(this), LinearLayout.LayoutParams(dp(44), dp(44)))
+        root.addView(bar)
+        val scroll = ScrollView(this).apply { isFillViewport = true; overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(32)) }
+        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(TextView(this).apply {
+            text = "同一 Wi-Fi 下的 Windows 电脑与手机填写相同账号、相同密码，即自动发现并完成双向身份校验。无需互联码或扫码，不申请相机权限。"
+            textSize = 14f; setTextColor(palette.panelSecondary); setLineSpacing(dpF(3f), 1f)
+        })
+        content.addView(card().apply {
+            addView(fieldLabel("账号"))
+            account = input("例如：home@example", false).apply { setText(getSharedPreferences("erci_account_link", MODE_PRIVATE).getString("account", "")); setSelection(text.length) }
+            addView(account)
+            addView(fieldLabel("密码"))
+            password = input("至少8个字符；不保存到磁盘", true)
+            addView(password)
+            error = TextView(this@AccountLinkActivity).apply { textSize = 12.5f; setTextColor(palette.danger); setPadding(dp(3), dp(8), dp(3), 0); visibility = View.GONE }
+            addView(error)
+            action = primaryButton("开始自动配对")
+            action.setOnClickListener { toggle() }
+            addView(action)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        content.addView(TextView(this).apply {
+            text = "当前状态"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary)
+            includeFontPadding = false; setPadding(dp(6), dp(24), 0, dp(10))
+        })
+        content.addView(card().apply {
+            addView(TextView(this@AccountLinkActivity).apply { text = "●"; textSize = 13f; setTextColor(palette.accent); includeFontPadding = false })
+            status = TextView(this@AccountLinkActivity).apply { text = "尚未开启。开启后仅在前台配对服务运行时使用本机局域网与网络权限。"; textSize = 15f; setTextColor(palette.panelText); setPadding(0, dp(8), 0, dp(4)); setLineSpacing(dpF(3f), 1f) }
+            addView(status)
+            addView(TextView(this@AccountLinkActivity).apply {
+                text = "安全说明：密码只保留在内存中用于本机 PBKDF2 派生，不上传、不写入设置或日志；账号与密码错误均不会建立配对。请使用仅本互联使用的密码，长度至少8位。当前阶段完成的是认证配对与在线状态，剪贴板和文件传输尚未接入此账号通道。"
+                textSize = 12.5f; setTextColor(palette.panelSecondary); setPadding(0, dp(12), 0, 0); setLineSpacing(dpF(3f), 1f)
+            })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun toggle() {
+        if (binder?.isActive() == true) {
+            binder?.stopPairing(); tick(); return
+        }
+        val a = account.text.toString(); val p = password.text.toString()
+        val invalid = AccountLinkNode.validate(a, p)
+        if (invalid != null) { error.text = invalid; error.visibility = View.VISIBLE; return }
+        error.visibility = View.GONE
+        getSharedPreferences("erci_account_link", MODE_PRIVATE).edit().putString("account", AccountCredentials.normalizeAccount(a)).apply()
+        val intent = Intent(this, AccountLinkService::class.java).setAction(Intent.ACTION_SYNC)
+            .putExtra(AccountLinkService.EXTRA_ACCOUNT, a).putExtra(AccountLinkService.EXTRA_PASSWORD, p)
+        startForegroundService(intent)
+        password.setText("")
+        status.text = "正在启动局域网自动配对服务…"
+        action.text = "停止自动配对"
+        if (!bound) bindService(Intent(this, AccountLinkService::class.java), connection, Context.BIND_AUTO_CREATE)
+        handler.removeCallbacks(poll); handler.postDelayed(poll, 450)
+    }
+
+    private fun tick() {
+        val service = binder
+        if (service != null) {
+            status.text = service.statusText()
+            action.text = if (service.isActive()) "停止自动配对" else "开始自动配对"
+            if (!service.isActive()) { handler.removeCallbacks(poll); if (bound) { unbindService(connection); bound = false } }
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(poll)
+        if (bound) runCatching { unbindService(connection) }
+        bound = false
+        super.onDestroy()
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(18))
+        background = GradientDrawable().apply { cornerRadius = dpF(22f); setColor(palette.panelCard); setStroke(dp(1), palette.panelCardStroke) }
+    }
+    private fun fieldLabel(text: String): TextView = TextView(this).apply { this.text = text; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelSecondary); setPadding(dp(3), dp(12), dp(3), dp(7)) }
+    private fun input(hintText: String, secret: Boolean): EditText = EditText(this).apply {
+        hint = hintText; textSize = 16f; setTextColor(palette.panelText); setHintTextColor(palette.panelSecondary)
+        isSingleLine = true; setPadding(dp(14), 0, dp(14), 0)
+        background = GradientDrawable().apply { cornerRadius = dpF(14f); setColor(palette.pinnedBg); setStroke(dp(1), palette.panelCardStroke) }
+        if (secret) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+    }
+    private fun primaryButton(label: String): TextView = TextView(this).apply {
+        text = label; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; includeFontPadding = false; setTextColor(Color.WHITE)
+        background = GradientDrawable().apply { cornerRadius = dpF(17f); setColor(palette.primaryButtonBg) }
+        isClickable = true; isFocusable = true; contentDescription = label
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { topMargin = dp(18) }
+    }
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+    private fun dpF(v: Float): Float = v * resources.displayMetrics.density
+}

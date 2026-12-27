@@ -1,5 +1,9 @@
 package com.erci.link
 
+import com.erci.link.account.AccountCredentials
+import com.erci.link.account.AccountLinkEvent
+import com.erci.link.account.AccountLinkNode
+import com.erci.link.platform.DesktopDeviceInfo
 import com.erci.link.protocol.FileOffer
 import com.erci.link.protocol.Platform
 import com.erci.link.protocol.Protocol
@@ -145,6 +149,44 @@ class AppRuntime(
         _settings.value = next
     }
 
+    private val accountLock = Any()
+    @Volatile private var accountNode: AccountLinkNode? = null
+    private val _accountStatus = MutableStateFlow("尚未开启。输入与手机相同的账号和密码后开启自动配对。")
+    val accountStatus: StateFlow<String> = _accountStatus.asStateFlow()
+
+    /** 账号密码只用于本次内存派生，密码不入设置/日志/信号。返回 null 表示成功启动，否则为错误文案。 */
+    fun startAccountLink(account: String, password: String): String? {
+        val invalid = AccountCredentials.validate(account, password)
+        if (invalid != null) return invalid
+        synchronized(accountLock) {
+            accountNode?.stop()
+            val name = settingsStore.load().deviceName?.takeIf { it.isNotBlank() } ?: DesktopDeviceInfo.hostName()
+            val node = AccountLinkNode(AccountCredentials(account, password), name, "windows", onEvent = { event ->
+                _accountStatus.value = when (event) {
+                    is AccountLinkEvent.Listening -> "正在同一局域网寻找同一账号的设备…"
+                    is AccountLinkEvent.Paired -> "已配对：${event.peer.name}（${event.peer.platform}）"
+                    is AccountLinkEvent.AuthenticationFailed -> "认证未通过：请确认两端账号、密码完全一致"
+                    is AccountLinkEvent.Disconnected -> "对方已断开，继续自动寻找设备…"
+                    is AccountLinkEvent.Error -> "网络提示：${event.message}"
+                }
+            })
+            val started = node.start()
+            if (started.isFailure) {
+                _accountStatus.value = "启动失败：${started.exceptionOrNull()?.message ?: "未知错误"}"
+                accountNode = null
+                return _accountStatus.value
+            }
+            accountNode = node
+            _accountStatus.value = "正在同一局域网寻找同一账号的设备…"
+            return null
+        }
+    }
+
+    fun stopAccountLink() {
+        synchronized(accountLock) { accountNode?.stop(); accountNode = null }
+        _accountStatus.value = "已停止自动配对"
+    }
+
     /** 下载目录：每次落盘时读取，改设置后即时生效。 */
     fun downloadDir(): Path = settingsStore.load().downloadDir
         ?.takeIf { it.isNotBlank() }
@@ -152,6 +194,7 @@ class AppRuntime(
         ?: AppPaths.defaultDownloadDir
 
     fun shutdown() {
+        runCatching { stopAccountLink() }
         runCatching { service.stop() }
         runCatching { scope.cancel() }
     }

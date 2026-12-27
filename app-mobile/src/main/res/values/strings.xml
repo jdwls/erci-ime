@@ -231,6 +231,8 @@
     <string name="settings_memory_desc">自动记住常用号码/账号/密码（加密保存）；管理、改名或删除。</string>
     <string name="settings_memory_open">打开记忆库</string>
     <string name="settings_fuzzy_title">模糊拼音</string>
+    <string name="settings_account_link_title">跨设备互联 ErciLink</string>
+    <string name="settings_account_link_desc">同账号密码自动配对；无需互联码或扫码</string>
     <string name="settings_fuzzy_desc">按你的口音选择模糊音，提高错拼纠错命中；关闭的规则不会参与纠错。</string>
     <string name="fuzzy_pinyin_title">模糊拼音</string>
     <string name="fuzzy_initial">声母</string>
