@@ -64,6 +64,40 @@ class Lexicon private constructor(
     }
 
     /**
+     * M41：单字母输入专用候选。只取「单字 + 拼音以该字母开头」，按词频降序、同频字升序、同字去重；
+     * 不混入任何多字词。用于输入 d 时显示 的/到/大/等…，而不是把“多少/当我/等到”等高频词插进来。
+     * 首字母无对应拼音时返回空列表，调用方可安全回退。
+     */
+    fun lookupSingleInitial(initial: Char, limit: Int = 128): List<Entry> {
+        if (limit <= 0 || pinyins.isEmpty()) return emptyList()
+        val letter = initial.lowercaseChar()
+        if (letter !in 'a'..'z') return emptyList()
+        val prefix = letter.toString()
+        var lo = 0
+        var hi = pinyins.size
+        while (lo < hi) {
+            val mid = lo + (hi - lo) / 2
+            if (pinyins[mid] < prefix) lo = mid + 1 else hi = mid
+        }
+        val found = ArrayList<Entry>(64)
+        var i = lo
+        while (i < pinyins.size && pinyins[i].startsWith(prefix)) {
+            // 词条 word 为 Unicode 字符串；单字指一个码点（基本汉字为一个 Char），过滤全部多字词。
+            if (words[i].length == 1) found.add(Entry(words[i], pinyins[i], freqs[i]))
+            i++
+        }
+        found.sortWith(compareByDescending<Entry> { it.freq }.thenBy { it.word })
+        val result = ArrayList<Entry>(minOf(limit, found.size))
+        val seen = HashSet<String>(found.size)
+        for (e in found) {
+            if (!seen.add(e.word)) continue
+            result.add(e)
+            if (result.size == limit) break
+        }
+        return result
+    }
+
+    /**
      * 只取拼音**完全等于** [pinyin] 的词条（整词，不是前缀补全），供联想做“整词 + 整词”切分。
      * 同样按 freq 降序、同频词升序、同词去重；无匹配或 limit ≤ 0 返回空列表。
      */

@@ -231,6 +231,20 @@ class LexiconTest {
     }
 
     @Test
+    fun `single-letter initial returns only frequency-ranked single characters`() {
+        val lex = Lexicon.load(build(listOf(
+            Entry("的", "de", 1000), Entry("到", "dao", 900), Entry("等", "deng", 800),
+            Entry("多少", "duoshao", 100000), Entry("当我", "dangwo", 90000),
+            Entry("得", "de", 700), Entry("大", "da", 600),
+        ).sortedBy { it.pinyin }))
+        assertEquals(listOf("的", "到", "等", "得", "大"), lex.lookupSingleInitial('d').map { it.word })
+        assertEquals(listOf("的", "到"), lex.lookupSingleInitial('D', 2).map { it.word })
+        assertTrue(lex.lookupSingleInitial('z').isEmpty())
+        assertTrue(lex.lookupSingleInitial('1').isEmpty())
+        assertTrue(lex.lookupSingleInitial('d', 0).isEmpty())
+    }
+
+    @Test
     fun `exact full pinyin ranks before longer prefix words`() {
         val lex = Lexicon.load(
             build(

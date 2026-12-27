@@ -95,9 +95,17 @@ class LexiconProvider(context: Context) {
         return try {
             candidatePinyin = emptyMap()
             candidateExactWords = emptySet()
+            val normalized = AssociativeSuggester.normalizeQuery(prefix)
+            // M41：单字母只预测常用单字，绝不混入拼音以该字母开头的多字词。
+            if (normalized.length == 1) {
+                val singles = current.lookupSingleInitial(normalized[0], limit)
+                if (singles.isNotEmpty()) {
+                    candidatePinyin = singles.associate { it.word to it.pinyin }
+                    return singles.map { it.word }
+                }
+            }
             val exact = current.lookup(prefix, limit)
             if (exact.isNotEmpty()) {
-                val normalized = AssociativeSuggester.normalizeQuery(prefix)
                 candidatePinyin = exact.associate { it.word to it.pinyin }
                 candidateExactWords = exact.filter { it.pinyin == normalized }.map { it.word }.toSet()
                 return exact.map { it.word }
