@@ -1,0 +1,15 @@
+[package]
+name = "erci-link-desktop"
+version = "0.1.43"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "ErciLink Windows desktop rewrite in Rust"
+
+[dependencies]
+serde = { version = "1.0.217", features = ["derive"] }
+serde_json = "1.0.134"
+sha2 = "0.10.8"
+hmac = "0.12.1"
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
+rand = "0.8.5"
+base64 = "0.22.1"

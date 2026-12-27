@@ -1,0 +1,52 @@
+use erci_link_desktop::account::{Event, AccountLinkNode, Credentials, ACCOUNT_LINK_TCP_PORT, ACCOUNT_LINK_UDP_PORT};
+use std::io::Read;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
+    if args.iter().any(|a| a == "--self-check") {
+        // 诚实边界：Rust版本目前仅账号配对核心，不含GUI/旧v1剪贴板文件。
+        println!("ErciLink Rust {VERSION} account-core=ready gui=not-migrated legacy-v1=not-migrated");
+        return;
+    }
+    let usage = "用法：erci-link-desktop --version | --self-check | --account-pair <账号> <密码> [--tcp-port N] [--udp-port N] [--peer-udp HOST:PORT]";
+    if args.first().map(String::as_str) != Some("--account-pair") || args.len() < 3 { eprintln!("{usage}"); std::process::exit(2); }
+    let account = args[1].clone(); let password = args[2].clone();
+    let mut tcp = ACCOUNT_LINK_TCP_PORT; let mut udp = ACCOUNT_LINK_UDP_PORT; let mut targets: Vec<SocketAddr> = vec![];
+    let mut i = 3;
+    while i < args.len() {
+        let next = args.get(i + 1).cloned().unwrap_or_default();
+        match args[i].as_str() {
+            "--tcp-port" => tcp = next.parse().unwrap_or(tcp),
+            "--udp-port" => udp = next.parse().unwrap_or(udp),
+            "--peer-udp" => if let Ok(a) = next.parse() { targets.push(a); },
+            _ => {}
+        }
+        i += 2;
+    }
+    let hostname = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
+    let node = match AccountLinkNode::new(Credentials::new(&account, &password), &hostname, "windows", tcp, udp,
+        if targets.is_empty() { None } else { Some(targets) }, Arc::new(|event| {
+            match event {
+                Event::Listening { tcp_port, udp_port, device_id } => println!("LISTENING tcp={tcp_port} udp={udp_port} device={device_id}"),
+                Event::Paired(p) => println!("PAIRED name={} platform={} id={}", p.name, p.platform, p.device_id),
+                Event::AuthenticationFailed(h) => println!("AUTH_FAILED peer={h}"),
+                Event::Disconnected(id) => println!("DISCONNECTED id={id}"),
+                Event::Error(msg) => println!("ERROR {msg}"),
+            }
+            use std::io::Write; let _ = std::io::stdout().flush();
+        })) {
+        Ok(n) => n, Err(e) => { eprintln!("凭据错误：{e}"); std::process::exit(2); }
+    };
+    if let Err(e) = node.start() { eprintln!("{e}"); std::process::exit(1); }
+    // 交互式运行；Ctrl+C结束。stdin EOF退出也便于自动化驱动。
+    let mut byte = [0u8; 1];
+    let _ = std::io::stdin().read(&mut byte);
+    node.stop();
+    std::thread::sleep(Duration::from_millis(60));
+}
