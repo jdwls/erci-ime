@@ -49,6 +49,28 @@ fn multi_chunk_file_is_encrypted_transferred_and_digest_verified() {
 }
 
 #[test]
+fn interrupted_part_is_resumed_from_acknowledged_chunk_offset_and_final_digest_still_matches() {
+    const CHUNK: usize = 1024*1024;
+    let root=temp_case("resume"); let src=root.join("source"); let dst=root.join("downloads"); std::fs::create_dir_all(&src).unwrap(); std::fs::create_dir_all(&dst).unwrap();
+    let input=src.join("resume-demo.bin"); let bytes:Vec<u8>=(0..2*CHUNK+4096).map(|i|((i*17+i/97)%251) as u8).collect(); fs::write(&input,&bytes).unwrap();
+    let (a,b,ra,rb)=pair(&src,&dst);
+    let (transfer_id,total,_)=a.send_file(&input).unwrap(); assert_eq!(total,bytes.len() as u64);
+    let (first_path,_)=wait_received(&rb); assert_eq!(fs::read(&first_path).unwrap(),bytes);
+    // 模拟上次断线后仅保留第一个已flush分块的隐藏临时文件；重发同一文件必须沿用同ID续传。
+    fs::remove_file(&first_path).unwrap();
+    let part=dst.join(format!(".{transfer_id}.erci-part")); fs::write(&part,&bytes[..CHUNK]).unwrap(); assert_eq!(b.pending_part_count(),1);
+    let resumed=match a.send_file(&input){Ok(v)=>v,Err(e)=>{let mut ev=vec![];while let Ok(x)=rb.try_recv(){ev.push(format!("{x:?}"));}panic!("续传确认失败：{e}；接收事件={ev:?}");}};
+    let (resumed_id,total2,_)=resumed; assert_eq!(resumed_id,transfer_id); assert_eq!(total2,bytes.len() as u64);
+    let (path,progress)=wait_received(&rb);
+    assert_eq!(fs::read(&path).unwrap(),bytes,"续传重组与原始完整文件逐字节一致");
+    assert_eq!(progress.first().copied(),Some((CHUNK as u64,total)),"首进度应直接从已确认的1MiB偏移开始");
+    assert_eq!(progress.last().copied(),Some((total,total)));
+    assert!(!part.exists(),"校验通过后隐藏临时文件应被重命名清理"); assert_eq!(b.pending_part_count(),0);
+    // 丢弃ack/模拟损坏字节只能由接收端最终摘要拒绝（此前的独立加密测试已覆盖AES-GCM拒绝篡改）。
+    let ra_drain=ra; drop(ra_drain); a.stop(); b.stop();
+}
+
+#[test]
 fn safe_filename_rules_reject_traversal_and_control_characters() {
     assert_eq!(safe_file_name("报告 final.pdf").as_deref(),Some("报告 final.pdf"));
     for bad in ["../evil.txt","..\\evil.txt","a/b.txt","a\\b.txt","","..",".","nul\u{0000}.txt","C:evil.txt","line\nbreak"] { assert!(safe_file_name(bad).is_none(),"应拒绝：{bad:?}"); }

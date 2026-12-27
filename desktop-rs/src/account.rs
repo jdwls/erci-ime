@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::sync::mpsc;
 use std::path::{Path, PathBuf};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,6 +116,9 @@ struct ClipboardPayload { #[serde(rename = "type")] kind: String, text: String }
 struct FileOfferPayload { #[serde(rename = "type")] kind: String, transfer_id: String, name: String, size: u64, sha256: String }
 #[derive(Serialize, Deserialize)]
 struct FileChunkPayload { #[serde(rename = "type")] kind: String, transfer_id: String, index: u32, offset: u64, data: String }
+#[derive(Serialize, Deserialize)]
+struct FileAckPayload { #[serde(rename = "type")] kind: String, transfer_id: String, offset: u64 }
+pub fn file_transfer_id(name:&str,size:u64,sha256:&str) -> String { let d=Sha256::digest(format!("erci-file-v1|{name}|{size}|{}",sha256.to_ascii_lowercase()).as_bytes()); hex(&d[..16]) }
 struct IncomingFile { temp: PathBuf, file: File, name: String, size: u64, sha256: String, received: u64, next_index: u32, hasher: Sha256 }
 fn valid_transfer_id(id: &str) -> bool { id.len()==32 && id.bytes().all(|b| b.is_ascii_hexdigit()) }
 pub fn safe_file_name(name: &str) -> Option<String> {
@@ -161,6 +166,7 @@ pub struct AccountLinkNode {
     key: [u8; 32],
     peers: Arc<Mutex<HashMap<String, Peer>>>,
     writers: Arc<Mutex<HashMap<String, TcpStream>>>,
+    file_acks: Arc<Mutex<HashMap<String, mpsc::Sender<u64>>>>,
     download_dir: Option<PathBuf>,
     on_event: Arc<dyn Fn(Event) + Send + Sync>,
 }
@@ -176,10 +182,12 @@ impl AccountLinkNode {
         let key = derive_key(&creds.account, &creds.password);
         Ok(Self { account: creds.account, password: creds.password, device_id, name: name.chars().take(64).collect(),
             platform: platform.chars().take(24).collect(), tcp_port, udp_port, announce_targets, running: Arc::new(AtomicBool::new(false)),
-            key, peers: Arc::new(Mutex::new(HashMap::new())), writers: Arc::new(Mutex::new(HashMap::new())), download_dir: None, on_event })
+            key, peers: Arc::new(Mutex::new(HashMap::new())), writers: Arc::new(Mutex::new(HashMap::new())), file_acks: Arc::new(Mutex::new(HashMap::new())), download_dir: None, on_event })
     }
     /// 指定接收文件目录；未指定时拒绝入站文件，不落盘。
     pub fn with_download_dir(mut self, dir: PathBuf) -> Self { self.download_dir=Some(dir); self }
+    /// 当前保留待续传的隐藏临时文件数量（供状态/测试，不返回文件内容）。
+    pub fn pending_part_count(&self) -> usize { self.download_dir.as_ref().map(|d| fs::read_dir(d).map(|rd| rd.filter_map(|e|e.ok()).filter(|e|e.file_name().to_string_lossy().ends_with(".erci-part")).count()).unwrap_or(0)).unwrap_or(0) }
     pub fn peer_count(&self) -> usize { self.peers.lock().map(|m| m.len()).unwrap_or(0) }
     pub fn device_id(&self) -> &str { &self.device_id }
 
@@ -200,15 +208,16 @@ impl AccountLinkNode {
         let peers = self.peers.clone();
         let writers = self.writers.clone();
         let download_dir = self.download_dir.clone();
+        let file_acks = self.file_acks.clone();
         (self.on_event)(Event::Listening { tcp_port: actual_tcp, udp_port: actual_udp, device_id: self.device_id.clone() });
         // 服务端 accept
-        { let srv_event=event.clone(); let srv_running=running.clone(); let srv_peers=peers.clone(); let srv_writers=writers.clone(); let srv_download_dir=download_dir.clone(); let srv_me=device_id.clone();
+        { let srv_event=event.clone(); let srv_running=running.clone(); let srv_peers=peers.clone(); let srv_writers=writers.clone(); let srv_download_dir=download_dir.clone(); let srv_acks=file_acks.clone(); let srv_me=device_id.clone();
           let srv_account=account.clone(); let srv_name=name.clone(); let srv_platform=platform.clone();
           thread::spawn(move || {
               while srv_running.load(Ordering::SeqCst) {
                   match listener.accept() {
-                      Ok((stream, addr)) => { let _=stream.set_nonblocking(false); let key=key; let account=srv_account.clone(); let me=srv_me.clone(); let name=srv_name.clone(); let platform=srv_platform.clone(); let event=srv_event.clone(); let peers=srv_peers.clone(); let running=srv_running.clone(); let writers=srv_writers.clone(); let download_dir=srv_download_dir.clone();
-                          thread::spawn(move || { let _=handle_server(stream, &addr.ip().to_string(), &account, &key, &me, &name, &platform, &running, &peers, &writers, download_dir, &event); }); }
+                      Ok((stream, addr)) => { let _=stream.set_nonblocking(false); let key=key; let account=srv_account.clone(); let me=srv_me.clone(); let name=srv_name.clone(); let platform=srv_platform.clone(); let event=srv_event.clone(); let peers=srv_peers.clone(); let running=srv_running.clone(); let writers=srv_writers.clone(); let download_dir=srv_download_dir.clone(); let acks=srv_acks.clone();
+                          thread::spawn(move || { let _=handle_server(stream, &addr.ip().to_string(), &account, &key, &me, &name, &platform, &running, &peers, &writers, download_dir, acks, &event); }); }
                       Err(e) if e.kind()==std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(15)),
                       Err(_) => break,
                   }
@@ -218,7 +227,7 @@ impl AccountLinkNode {
         if let Some(sock) = udp {
             let sock = Arc::new(sock);
             // UDP发现：只比较账号标签，只有设备ID字典序较小的一方拨号。
-            { let sock=sock.clone(); let running=running.clone(); let event=event.clone(); let peers=peers.clone(); let me=device_id.clone(); let account=account.clone(); let tcp=actual_tcp; let name=name.clone(); let platform=platform.clone(); let writers=writers.clone();
+            { let sock=sock.clone(); let running=running.clone(); let event=event.clone(); let peers=peers.clone(); let me=device_id.clone(); let account=account.clone(); let tcp=actual_tcp; let name=name.clone(); let platform=platform.clone(); let writers=writers.clone(); let file_acks=file_acks.clone();
               thread::spawn(move || {
                   let mut buf=[0u8;1024];
                   while running.load(Ordering::SeqCst) {
@@ -226,9 +235,9 @@ impl AccountLinkNode {
                           Ok((n,from)) => { let text=String::from_utf8_lossy(&buf[..n]); let parts:Vec<&str>=text.split('|').collect();
                               if parts.len()!=8 || parts[0]!=MAGIC || parts[1]!="1" || parts[2]!=account_tag(&account) || parts[3]==me || me.as_str()>=parts[3] { continue; }
                               if let Ok(port)=parts[6].parse::<u16>() { let host=from.ip().to_string(); if peers.lock().map(|p|p.contains_key(parts[3])).unwrap_or(false){continue;}
-                                  let dial_event=event.clone(); let dial_peers=peers.clone(); let dial_key=key; let dial_account=account.clone(); let dial_me=me.clone(); let dial_name=name.clone(); let dial_platform=platform.clone(); let dial_tcp=tcp; let dial_running=running.clone(); let dial_writers=writers.clone(); let dial_download_dir=download_dir.clone();
+                                  let dial_event=event.clone(); let dial_peers=peers.clone(); let dial_key=key; let dial_account=account.clone(); let dial_me=me.clone(); let dial_name=name.clone(); let dial_platform=platform.clone(); let dial_tcp=tcp; let dial_running=running.clone(); let dial_writers=writers.clone(); let dial_download_dir=download_dir.clone(); let dial_acks=file_acks.clone();
                                   let _=dial_tcp;
-                                  thread::spawn(move || { let _=connect_client(&host, port, &dial_account, &dial_key, &dial_me, &dial_name, &dial_platform, &dial_running, &dial_peers, &dial_writers, dial_download_dir, &dial_event); });
+                                  thread::spawn(move || { let _=connect_client(&host, port, &dial_account, &dial_key, &dial_me, &dial_name, &dial_platform, &dial_running, &dial_peers, &dial_writers, dial_download_dir, dial_acks, &dial_event); });
                               }
                           }
                           Err(e) if e.kind()==std::io::ErrorKind::WouldBlock || e.kind()==std::io::ErrorKind::TimedOut => thread::sleep(Duration::from_millis(20)),
@@ -299,23 +308,40 @@ impl AccountLinkNode {
         loop { let n=source.read(&mut buf).map_err(|e|e.to_string())?; if n==0{break;} hasher.update(&buf[..n]); total+=n as u64; }
         if total!=meta.len() { return Err("读取期间文件大小发生变化".into()); }
         let digest=hex(&hasher.finalize());
-        let mut id_bytes=[0u8;16]; OsRng.fill_bytes(&mut id_bytes); let transfer_id=hex(&id_bytes);
+        let transfer_id=file_transfer_id(&name,total,&digest);
+        let peer_id=self.writers.lock().ok().and_then(|m|m.keys().next().cloned()).ok_or_else(||"没有已配对在线设备".to_string())?;
+        let (ack_tx,ack_rx)=mpsc::channel::<u64>();
+        if let Ok(mut acks)=self.file_acks.lock(){ acks.insert(transfer_id.clone(),ack_tx); }
         let offer=serde_json::to_vec(&FileOfferPayload{kind:"file_offer".into(),transfer_id:transfer_id.clone(),name:name.clone(),size:total,sha256:digest}).map_err(|e|e.to_string())?;
-        if let Err(e)=self.broadcast_encrypted("file_offer",&offer){ (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e); }
+        if let Err(e)=self.send_encrypted_to(&peer_id,"file_offer",&offer){
+            if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e);
+        }
         (self.on_event)(Event::FileOffer{from_id:self.device_id.clone(),transfer_id:transfer_id.clone(),name:name.clone(),size:total});
-        source=File::open(path).map_err(|e|e.to_string())?;
-        let mut offset=0u64; let mut index=0u32;
+        // 等待接收端确认续传偏移；无确认不盲发，避免把已接收前缀重复写入。
+        let start=match ack_rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(off)=>off, Err(_)=>{if let Ok(mut a)=self.file_acks.lock(){a.remove(&transfer_id);} let msg="等待接收端确认超时/已断开".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg);}
+        };
+        if start>=total || start% (FILE_CHUNK_BYTES as u64)!=0 { let msg="接收端续传偏移无效".to_string();(self.on_event)(Event::FileError{transfer_id,message:msg.clone()});return Err(msg); }
+        source=File::open(path).map_err(|e|e.to_string())?; source.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
+        let mut offset=start; let mut index=(start/(FILE_CHUNK_BYTES as u64)) as u32;
         while offset<total {
             let want=((total-offset).min(FILE_CHUNK_BYTES as u64)) as usize;
             source.read_exact(&mut buf[..want]).map_err(|e|e.to_string())?;
             let chunk=serde_json::to_vec(&FileChunkPayload{kind:"file_chunk".into(),transfer_id:transfer_id.clone(),index,offset,data:URL_SAFE_NO_PAD.encode(&buf[..want])}).map_err(|e|e.to_string())?;
-            if let Err(e)=self.broadcast_encrypted("file_chunk",&chunk){ (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e); }
+            if let Err(e)=self.send_encrypted_to(&peer_id,"file_chunk",&chunk){ (self.on_event)(Event::FileError{transfer_id,message:e.clone()}); return Err(e); }
             offset+=want as u64; index+=1;
             (self.on_event)(Event::FileProgress{from_id:self.device_id.clone(),transfer_id:transfer_id.clone(),name:name.clone(),received:offset,total});
         }
-        let peers=self.writers.lock().map(|m|m.len()).unwrap_or(0);
-        (self.on_event)(Event::FileSent{transfer_id:transfer_id.clone(),name,bytes:total,peers});
-        Ok((transfer_id,total,peers))
+        (self.on_event)(Event::FileSent{transfer_id:transfer_id.clone(),name,bytes:total,peers:1});
+        Ok((transfer_id,total,1))
+    }
+
+    fn send_encrypted_to(&self, peer_id:&str, kind:&str, payload:&[u8]) -> Result<(),String> {
+        let (nonce,cipher)=seal(kind,self.device_id(),&self.key,payload)?;
+        let mut line=serde_json::to_string(&E2eEnvelope{v:1,kind:kind.into(),from:self.device_id.clone(),nonce,cipher}).map_err(|e|e.to_string())?; line.push('\n');
+        let mut map=self.writers.lock().map_err(|_|"会话列表不可用".to_string())?;
+        let w=map.get_mut(peer_id).ok_or_else(||"接收设备已离线".to_string())?;
+        w.write_all(line.as_bytes()).and_then(|_|w.flush()).map_err(|e|format!("发送失败：{e}"))
     }
 
     pub fn stop(&self) { self.running.store(false, Ordering::SeqCst); }
@@ -325,7 +351,7 @@ impl AccountLinkNode {
 
 #[allow(clippy::too_many_arguments)]
 fn handle_server(mut stream: TcpStream, host: &str, account: &str, key: &[u8;32], me: &str, name: &str, platform: &str,
-                 running: &AtomicBool, peers: &Arc<Mutex<HashMap<String,Peer>>>, writers: &Arc<Mutex<HashMap<String,TcpStream>>>, download_dir: Option<PathBuf>, event: &Arc<dyn Fn(Event)+Send+Sync>) -> Result<(), String> {
+                 running: &AtomicBool, peers: &Arc<Mutex<HashMap<String,Peer>>>, writers: &Arc<Mutex<HashMap<String,TcpStream>>>, download_dir: Option<PathBuf>, file_acks: Arc<Mutex<HashMap<String,mpsc::Sender<u64>>>>, event: &Arc<dyn Fn(Event)+Send+Sync>) -> Result<(), String> {
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let reader_stream=stream.try_clone().map_err(|e|e.to_string())?;
     let mut reader=BufReader::new(reader_stream);
@@ -344,13 +370,13 @@ fn handle_server(mut stream: TcpStream, host: &str, account: &str, key: &[u8;32]
     }
     send_json(&mut stream,&AcceptWire{proof:proof(key,"server",account,&hello.nonce,&server_nonce,&hello.device_id,me)})?;
     let peer=Peer{device_id:hello.device_id.clone(),name:hello.name.chars().take(64).collect(),platform:hello.platform.chars().take(24).collect(),host:host.into(),paired_at_ms:now_ms()};
-    hold(peer,reader,stream,key,running,peers,writers,download_dir,event);
+    hold(peer,reader,stream,me,key,running,peers,writers,download_dir,file_acks,event);
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn connect_client(host:&str,port:u16,account:&str,key:&[u8;32],me:&str,name:&str,platform:&str,
-                  running:&AtomicBool,peers:&Arc<Mutex<HashMap<String,Peer>>>,writers:&Arc<Mutex<HashMap<String,TcpStream>>>,download_dir: Option<PathBuf>, event:&Arc<dyn Fn(Event)+Send+Sync>) -> Result<(),String> {
+                  running:&AtomicBool,peers:&Arc<Mutex<HashMap<String,Peer>>>,writers:&Arc<Mutex<HashMap<String,TcpStream>>>,download_dir: Option<PathBuf>, file_acks: Arc<Mutex<HashMap<String,mpsc::Sender<u64>>>>, event:&Arc<dyn Fn(Event)+Send+Sync>) -> Result<(),String> {
     let socket_addr=format!("{host}:{port}").parse::<SocketAddr>().map_err(|e|e.to_string())?;
     let mut stream=TcpStream::connect_timeout(&socket_addr,Duration::from_millis(2500)).map_err(|e|e.to_string())?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
@@ -367,11 +393,11 @@ fn connect_client(host:&str,port:u16,account:&str,key:&[u8;32],me:&str,name:&str
     let expected=proof(key,"server",account,&client_nonce,&challenge.nonce,me,&challenge.device_id);
     if !constant_time(accept.proof.as_bytes(),expected.as_bytes()) { (event)(Event::AuthenticationFailed(host.into())); return Err("auth".into()); }
     let peer=Peer{device_id:challenge.device_id,name:challenge.name.chars().take(64).collect(),platform:challenge.platform.chars().take(24).collect(),host:host.into(),paired_at_ms:now_ms()};
-    hold(peer,reader,stream,key,running,peers,writers,download_dir,event);
+    hold(peer,reader,stream,me,key,running,peers,writers,download_dir,file_acks,event);
     Ok(())
 }
 
-fn hold(peer:Peer, mut reader:BufReader<TcpStream>, stream:TcpStream, key:&[u8;32], running:&AtomicBool, peers:&Arc<Mutex<HashMap<String,Peer>>>, writers:&Arc<Mutex<HashMap<String,TcpStream>>>, download_dir: Option<PathBuf>, event:&Arc<dyn Fn(Event)+Send+Sync>) {
+fn hold(peer:Peer, mut reader:BufReader<TcpStream>, stream:TcpStream, local_id:&str, key:&[u8;32], running:&AtomicBool, peers:&Arc<Mutex<HashMap<String,Peer>>>, writers:&Arc<Mutex<HashMap<String,TcpStream>>>, download_dir: Option<PathBuf>, file_acks: Arc<Mutex<HashMap<String,mpsc::Sender<u64>>>>, event:&Arc<dyn Fn(Event)+Send+Sync>) {
     let mut incoming: HashMap<String, IncomingFile> = HashMap::new();
     if !running.load(Ordering::SeqCst){return;}
     if let Ok(mut map)=peers.lock(){map.insert(peer.device_id.clone(),peer.clone());}
@@ -386,15 +412,21 @@ fn hold(peer:Peer, mut reader:BufReader<TcpStream>, stream:TcpStream, key:&[u8;3
             Ok(_)=> {
                 if line.len()>MAX_ENVELOPE_BYTES+256*1024 { (event)(Event::Error("密文帧超过限制".into())); break; }
                 let Ok(env)=serde_json::from_str::<E2eEnvelope>(&line) else { continue };
-                if env.v!=ACCOUNT_LINK_VERSION || env.from!=peer.device_id || !matches!(env.kind.as_str(),"clipboard"|"file_offer"|"file_chunk") { continue; }
+                if env.v!=ACCOUNT_LINK_VERSION || env.from!=peer.device_id || !matches!(env.kind.as_str(),"clipboard"|"file_offer"|"file_chunk"|"file_ack") { continue; }
                 match open(&env.kind,&env.from,key,&env.nonce,&env.cipher) {
                     Ok(bytes) if env.kind=="clipboard" => match serde_json::from_slice::<ClipboardPayload>(&bytes) {
                         Ok(payload) if payload.kind=="clipboard" && bytes.len()<=MAX_CLIPBOARD_BYTES => (event)(Event::Clipboard{from_id:env.from,text:payload.text}),
                         _=> (event)(Event::Error("收到无效加密消息".into())),
                     },
                     Ok(bytes) if env.kind=="file_offer" => match serde_json::from_slice::<FileOfferPayload>(&bytes) {
-                        Ok(payload) => receive_file_offer(&env.from,payload,&mut incoming,download_dir.as_deref(),event),
+                        Ok(payload) => if let Some((tid,offset))=receive_file_offer(&env.from,payload,&mut incoming,download_dir.as_deref(),event) {
+                            let ack=FileAckPayload{kind:"file_ack".into(),transfer_id:tid,offset};
+                            if let Err(e)=send_file_ack(local_id,key,&env.from,&ack,writers){(event)(Event::FileError{transfer_id:ack.transfer_id,message:e});}
+                        },
                         Err(_)=> (event)(Event::FileError{transfer_id:"unknown".into(),message:"收到无效文件请求".into()}),
+                    },
+                    Ok(bytes) if env.kind=="file_ack" => if let Ok(ack)=serde_json::from_slice::<FileAckPayload>(&bytes) {
+                        if ack.kind=="file_ack" && valid_transfer_id(&ack.transfer_id) { if let Ok(mut pending)=file_acks.lock(){ if let Some(tx)=pending.remove(&ack.transfer_id){let _=tx.send(ack.offset);} } }
                     },
                     Ok(bytes) if env.kind=="file_chunk" => match serde_json::from_slice::<FileChunkPayload>(&bytes) {
                         Ok(payload) => receive_file_chunk(&env.from,payload,&mut incoming,event),
@@ -408,7 +440,8 @@ fn hold(peer:Peer, mut reader:BufReader<TcpStream>, stream:TcpStream, key:&[u8;3
             Err(_)=>break,
         }
     }
-    for file in incoming.values() { let _=fs::remove_file(&file.temp); }
+    // 断线时仅 flush 并保留已验证分块边界的 .erci-part 供下次续传；已完成的临时文件早已重命名。
+    for file in incoming.values_mut() { let _=file.file.flush(); }
     if let Ok(mut map)=writers.lock(){map.remove(&peer.device_id);}
     if let Ok(mut map)=peers.lock(){map.remove(&peer.device_id);}
     drop(stream);
@@ -422,18 +455,41 @@ fn unique_destination(dir:&Path, name:&str) -> PathBuf {
     dir.join(format!("{stem}-{}",now_ms()))
 }
 
-fn receive_file_offer(from:&str, payload:FileOfferPayload, incoming:&mut HashMap<String,IncomingFile>, dir:Option<&Path>, event:&Arc<dyn Fn(Event)+Send+Sync>) {
+fn send_file_ack(local_id:&str,key:&[u8;32],peer_id:&str,ack:&FileAckPayload,writers:&Arc<Mutex<HashMap<String,TcpStream>>>) -> Result<(),String> {
+    let bytes=serde_json::to_vec(ack).map_err(|e|e.to_string())?; let (nonce,cipher)=seal("file_ack",local_id,key,&bytes)?;
+    let mut line=serde_json::to_string(&E2eEnvelope{v:1,kind:"file_ack".into(),from:local_id.into(),nonce,cipher}).map_err(|e|e.to_string())?; line.push('\n');
+    let mut map=writers.lock().map_err(|_|"会话列表不可用".to_string())?; let w=map.get_mut(peer_id).ok_or_else(||"原发送端已离线".to_string())?;
+    w.write_all(line.as_bytes()).and_then(|_|w.flush()).map_err(|e|format!("发送续传确认失败：{e}"))
+}
+
+fn receive_file_offer(from:&str, payload:FileOfferPayload, incoming:&mut HashMap<String,IncomingFile>, dir:Option<&Path>, event:&Arc<dyn Fn(Event)+Send+Sync>) -> Option<(String,u64)> {
     let fail=|msg:&str| (event)(Event::FileError{transfer_id:payload.transfer_id.clone(),message:msg.into()});
-    if payload.kind!="file_offer" || !valid_transfer_id(&payload.transfer_id) || incoming.contains_key(&payload.transfer_id) { return fail("无效或重复的文件请求"); }
-    let Some(name)=safe_file_name(&payload.name) else { return fail("文件名不安全，已拒绝"); };
-    if payload.size==0 || payload.size>MAX_FILE_BYTES || payload.sha256.len()!=64 || !payload.sha256.bytes().all(|b|b.is_ascii_hexdigit()) { return fail("文件大小或摘要无效"); }
-    let Some(dir)=dir else { return fail("本端未配置接收目录，已拒绝"); };
-    if let Err(e)=fs::create_dir_all(dir) { return fail(&format!("无法创建接收目录：{e}")); }
+    if payload.kind!="file_offer" || !valid_transfer_id(&payload.transfer_id) || incoming.contains_key(&payload.transfer_id) { fail("无效或重复的文件请求"); return None; }
+    let Some(name)=safe_file_name(&payload.name) else { fail("文件名不安全，已拒绝"); return None; };
+    if payload.size==0 || payload.size>MAX_FILE_BYTES || payload.sha256.len()!=64 || !payload.sha256.bytes().all(|b|b.is_ascii_hexdigit()) { fail("文件大小或摘要无效"); return None; }
+    let Some(dir)=dir else { fail("本端未配置接收目录，已拒绝"); return None; };
+    if let Err(e)=fs::create_dir_all(dir) { fail(&format!("无法创建接收目录：{e}")); return None; }
     let temp=dir.join(format!(".{}.erci-part",payload.transfer_id));
-    let file=match File::create(&temp){Ok(f)=>f,Err(e)=>return fail(&format!("无法建立临时文件：{e}"))};
-    incoming.insert(payload.transfer_id.clone(),IncomingFile{temp,file,name:name.clone(),size:payload.size,sha256:payload.sha256.to_ascii_lowercase(),received:0,next_index:0,hasher:Sha256::new()});
-    (event)(Event::FileOffer{from_id:from.into(),transfer_id:payload.transfer_id.clone(),name:name.clone(),size:payload.size});
-    (event)(Event::FileProgress{from_id:from.into(),transfer_id:payload.transfer_id,name,received:0,total:payload.size});
+    let mut hasher=Sha256::new(); let mut offset=0u64;
+    let existing_len=fs::metadata(&temp).map(|m|m.len()).unwrap_or(0);
+    let aligned=(existing_len/(FILE_CHUNK_BYTES as u64))*(FILE_CHUNK_BYTES as u64);
+    if aligned>0 && aligned<payload.size {
+        let Ok(mut old)=File::open(&temp) else { fail("无法读取已有续传文件"); return None; };
+        let mut buf=vec![0u8;FILE_CHUNK_BYTES]; let mut left=aligned;
+        while left>0 { let want=left.min(FILE_CHUNK_BYTES as u64) as usize; if old.read_exact(&mut buf[..want]).is_err(){fail("续传文件读取失败");return None;} hasher.update(&buf[..want]); left-=want as u64; }
+        offset=aligned;
+    }
+    let file_result=if offset>0 {
+        // Windows 的 append 模式不允许 set_len；用写权限打开后显式定位到已确认偏移再追加。
+        let f=OpenOptions::new().write(true).open(&temp).and_then(|mut f| { f.set_len(offset)?; f.seek(SeekFrom::Start(offset))?; Ok(f) });
+        f
+    } else { File::create(&temp) };
+    let file=match file_result {Ok(f)=>f,Err(e)=>{fail(&format!("无法建立临时文件：{e}"));return None;}};
+    let transfer_id=payload.transfer_id.clone();
+    incoming.insert(transfer_id.clone(),IncomingFile{temp,file,name:name.clone(),size:payload.size,sha256:payload.sha256.to_ascii_lowercase(),received:offset,next_index:(offset/(FILE_CHUNK_BYTES as u64)) as u32,hasher});
+    (event)(Event::FileOffer{from_id:from.into(),transfer_id:transfer_id.clone(),name:name.clone(),size:payload.size});
+    (event)(Event::FileProgress{from_id:from.into(),transfer_id:transfer_id.clone(),name,received:offset,total:payload.size});
+    Some((transfer_id,offset))
 }
 
 fn receive_file_chunk(from:&str, payload:FileChunkPayload, incoming:&mut HashMap<String,IncomingFile>, event:&Arc<dyn Fn(Event)+Send+Sync>) {
@@ -447,7 +503,7 @@ fn receive_file_chunk(from:&str, payload:FileChunkPayload, incoming:&mut HashMap
     if data.is_empty() || data.len()>FILE_CHUNK_BYTES || payload.index!=state.next_index || payload.offset!=state.received || state.received.saturating_add(data.len() as u64)>state.size {
         return reject(incoming,"文件分块序号/偏移不连续或超长".into());
     }
-    if let Err(e)=state.file.write_all(&data) {return reject(incoming,format!("写入接收文件失败：{e}"));}
+    if let Err(e)=state.file.write_all(&data).and_then(|_|state.file.flush()) {return reject(incoming,format!("写入接收文件失败：{e}"));}
     state.hasher.update(&data); state.received+=data.len() as u64; state.next_index+=1;
     (event)(Event::FileProgress{from_id:from.into(),transfer_id:payload.transfer_id.clone(),name:state.name.clone(),received:state.received,total:state.size});
     if state.received==state.size {

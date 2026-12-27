@@ -197,7 +197,7 @@ impl eframe::App for PairingApp {
                 ui.add_space(6.0);
                 ui.label(RichText::new("加密文件传输（1 MiB分块 / SHA-256校验）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
                 let dir=std::env::var("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("Downloads").join("ErciLink");
-                ui.label(RichText::new(format!("接收目录：{}（重名自动编号；暂不支持断点续传）",dir.display())).size(11.5).color(Color32::from_rgb(100,112,130)));
+                ui.label(RichText::new(format!("接收目录：{}（重名自动编号；断线保留已完成分块的隐藏临时文件，重发同一文件按已确认偏移续传，最终SHA-256校验）",dir.display())).size(11.5).color(Color32::from_rgb(100,112,130)));
                 ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，例如 C:\\Users\\你\\Documents\\报告.pdf").desired_width(f32::INFINITY));
                 if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
                     let path=std::path::Path::new(self.send_file.trim()).to_path_buf();
