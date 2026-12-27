@@ -26,17 +26,34 @@ class AssociativeSuggester(private val lexicon: Lexicon) {
     private val buckets: Map<String, List<Entry>>
     private val skeletonKeys: Array<String>
 
+    /**
+     * M30 简拼：按每个汉字的完整音节取首字母（怎么样 zen-me-yang → zmy），
+     * 与旧 skeleton（保留 zh/ch/sh/n/g）并存。只收词库中真实存在的整词，按权重排序。
+     */
+    private val abbreviationBuckets: Map<String, List<Entry>>
+
     init {
+        // 先收集词库自身的单字读音作为合法音节表，不引入外部拼音词典或网络依赖。
+        val syllables = HashSet<String>(512)
+        lexicon.forEachEntry { entry ->
+            if (entry.word.length == 1 && entry.pinyin.length in 1..6) syllables.add(entry.pinyin)
+        }
         val building = HashMap<String, MutableList<Entry>>(1 shl 15)
+        val abbreviations = HashMap<String, MutableList<Entry>>(1 shl 15)
         lexicon.forEachEntry { entry ->
             val key = skeleton(entry.pinyin)
             if (key.isNotEmpty()) {
                 val list = building.getOrPut(key) { ArrayList(BUCKET_KEEP) }
                 insertTop(list, entry)
             }
+            syllableInitials(entry.pinyin, entry.word.length, syllables)?.let { initials ->
+                val list = abbreviations.getOrPut(initials) { ArrayList(BUCKET_KEEP) }
+                insertTop(list, entry)
+            }
         }
         buckets = building
         skeletonKeys = building.keys.sorted().toTypedArray()
+        abbreviationBuckets = abbreviations
     }
 
     /**
@@ -56,12 +73,18 @@ class AssociativeSuggester(private val lexicon: Lexicon) {
 
         pinyinPhraseSuggestions(query).forEach(::add)
 
+        // 标准全拼首字母简拼优先于旧辅音骨架，例如 zmy → 怎么样。
+        val abbreviated = abbreviationBuckets[query].orEmpty()
+        abbreviated.forEach { entry ->
+            add(Suggestion(entry.word, entry.pinyin, entry.freq.toLong(), Kind.INITIAL_WORD))
+        }
+
         val sk = skeleton(query)
         if (sk.isNotEmpty()) {
             val direct = initialWordSuggestions(sk)
             direct.forEach(::add)
             // 有直接实词命中时不再叠加组合/删字补全，避免给正常声母输入塞入松散短语。
-            if (direct.isEmpty()) {
+            if (direct.isEmpty() && abbreviated.isEmpty()) {
                 initialPhraseSuggestions(sk).forEach(::add)
                 prefixCompletion(sk)?.let(::add)
             }
@@ -195,6 +218,39 @@ class AssociativeSuggester(private val lexicon: Lexicon) {
 
         private val entryOrder: Comparator<Entry> =
             compareByDescending<Entry> { it.freq }.thenBy { it.word }
+
+        /**
+         * 将无音界拼音切回 [count] 个合法音节并取每音节首字母。
+         * 例：zenmeyang,3 → zmy；zmy 输入本身不需要调用此方法。
+         * 词条字数与音节数不符、或含未知音节时返回 null，不参与简拼索引。
+         */
+        internal fun syllableInitials(pinyin: String, count: Int, syllables: Set<String>): String? {
+            if (count <= 0 || pinyin.length < count || !pinyin.all { it in 'a'..'z' }) return null
+            if (count == 1) return pinyin.substring(0, 1)
+            // memo[pos, remaining] 用 Int 打包，值保存已构造的后缀首字母；null 表示此路不通。
+            val memo = HashMap<Int, String?>()
+            fun walk(pos: Int, remaining: Int): String? {
+                if (remaining == 0) return if (pos == pinyin.length) "" else null
+                if (pinyin.length - pos < remaining) return null
+                val state = pos * 32 + remaining
+                if (memo.containsKey(state)) return memo[state]
+                val firstChar = pinyin[pos].toString()
+                // 最多尝试 6 个字母（zhuang/chuang/shuang）；先短后长无影响，因为只需一个合法切分。
+                val maxEnd = minOf(pinyin.length - (remaining - 1), pos + 6)
+                var answer: String? = null
+                for (end in (pos + 1)..maxEnd) {
+                    if (pinyin.substring(pos, end) !in syllables) continue
+                    val suffix = walk(end, remaining - 1)
+                    if (suffix != null) {
+                        answer = firstChar + suffix
+                        break
+                    }
+                }
+                memo[state] = answer
+                return answer
+            }
+            return walk(0, count)
+        }
 
         /** 只保留 a-z 并转小写，和 [Lexicon.lookup] 的归一化口径一致。 */
         fun normalizeQuery(raw: String): String {

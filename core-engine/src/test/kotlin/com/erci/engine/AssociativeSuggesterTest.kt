@@ -144,6 +144,40 @@ class AssociativeSuggesterTest {
     }
 
     @Test
+    fun `syllable initials map zmy to zenmeyang and rank real common words`() {
+        val syllables = setOf("zen", "me", "yang", "zai", "mei", "you", "zui", "zhi", "hao")
+        assertEquals("zmy", AssociativeSuggester.syllableInitials("zenmeyang", 3, syllables))
+        assertEquals("zmy", AssociativeSuggester.syllableInitials("zaimeiyou", 3, syllables))
+        assertEquals(null, AssociativeSuggester.syllableInitials("zenmeyang", 2, syllables))
+        val lex = m7Lexicon((m7Fixture + listOf(
+            Entry("怎", "zen", 1), Entry("么", "me", 1), Entry("样", "yang", 1),
+            Entry("在", "zai", 1), Entry("没", "mei", 1), Entry("有", "you", 1), Entry("用", "yong", 1),
+            Entry("怎么样", "zenmeyang", 9000),
+            Entry("怎么用", "zenmeyong", 700),
+            Entry("在没有", "zaimeiyou", 500),
+        )).sortedBy { it.pinyin })
+        val result = AssociativeSuggester(lex).suggest("zmy")
+        assertEquals("怎么样", result.first().word)
+        assertEquals(AssociativeSuggester.Kind.INITIAL_WORD, result.first().kind)
+        assertTrue(result.any { it.word == "怎么用" })
+        assertTrue(result.any { it.word == "在没有" })
+        assertEquals("zmy", result.last().word)
+    }
+
+    @Test
+    fun `single initial returns common characters and retains raw fallback`() {
+        val lex = m7Lexicon((m7Fixture + listOf(
+            Entry("在", "zai", 200000),
+            Entry("做", "zuo", 150000),
+            Entry("中", "zhong", 190000),
+        )).sortedBy { it.pinyin })
+        val result = AssociativeSuggester(lex).suggest("z")
+        assertEquals("在", result.first().word)
+        assertTrue(result.map { it.word }.containsAll(listOf("在", "中", "做")))
+        assertEquals("z", result.last().word)
+    }
+
+    @Test
     fun `suggestions are unique and offline-only from the injected lexicon`() {
         val suggester = AssociativeSuggester(m7Lexicon(m7Fixture))
         val words = suggester.suggest("woxiang", 30).map { it.word }

@@ -11,6 +11,7 @@ import com.erci.ime.editor.EditorSession
 import com.erci.ime.editor.AiCaptureResult
 import com.erci.ime.editor.AiReplaceResult
 import com.erci.engine.ai.AiTextTarget
+import com.erci.ime.memory.UserWordStore
 
 /**
  * 拼音缓冲状态机（M1）：字母追加 → LexiconProvider（精确前缀，无命中时离线联想）→ 刷新候选；
@@ -37,7 +38,7 @@ class InputController(
 ) : KeyboardView.Listener, EditToolbar.Listener, AiInputBridge {
 
     private val buffer = StringBuilder()
-    private val userWords = com.erci.ime.memory.UserWordStore(keyboardView.context)
+    private val userWords = UserWordStore(keyboardView.context)
     private var candidates: List<String> = emptyList()
     private var composingActive = false
 
@@ -511,9 +512,11 @@ class InputController(
         } else if (english) {
             lexiconProvider.suggestEnglish(prefix, MAX_CANDIDATES).map { englishCaseLike(it) }
         } else {
-            // M18 用户词记忆优先（只来自用户主动点选的中文词），不足处由大词库续上。
-            val learned = userWords.suggest(prefix, 3)
-            (learned + lexiconProvider.suggestWords(prefix, MAX_CANDIDATES)).distinct().take(MAX_CANDIDATES)
+            // M30：静态候选（含简拼 zmy → 怎么样）先统一排序，再把用户实际选过的词提到最前。
+            // 别名记忆兜底并集，避免旧版记忆或本次已学词不在当前前30候选时被丢掉。
+            val learned = userWords.suggest(prefix, UserWordStore.MAX_LEARNED)
+            val merged = (learned + lexiconProvider.suggestWords(prefix, MAX_CANDIDATES)).distinct()
+            userWords.prioritize(merged).take(MAX_CANDIDATES)
         }
         candidateBar.setPreedit(
             when {
@@ -553,11 +556,13 @@ class InputController(
         showAssociations(word)
     }
 
-    /** M18 记忆词库：记录用户主动选中的中文词 + 当前拼音；安全域/英文/捕获态不学。 */
+    /** M30 选词记忆：单字、单词、全拼、简拼（zmy→怎么样）都学实际输入别名；安全域/英文/捕获态不学。 */
     private fun rememberCandidate(word: String) {
         if (secure || english || textTarget != null) return
         val p = buffer.toString()
-        if (p.length >= 2 && word.length >= 2 && word.all { it in '\u4e00'..'\u9fff' }) userWords.learn(p, word)
+        if (p.length in 1..48 && word.length in 1..16 && word.all { it == '\u3007' || it in '\u3400'..'\u9FFF' || it in '\uF900'..'\uFAFF' }) {
+            userWords.learn(p, word)
+        }
     }
 
     /** M18 词语联想：提交中文词后显示离线派生出的后续词；点选即续写并继续联想。 */
