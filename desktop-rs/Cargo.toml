@@ -1,6 +1,6 @@
 [package]
 name = "erci-link-desktop"
-version = "0.1.45"
+version = "0.1.46"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "ErciLink Windows desktop rewrite in Rust"
@@ -21,3 +21,4 @@ base64 = "0.22.1"
 aes-gcm = "0.10.3"
 arboard = { version = "3.6.1", default-features = false }
 tray-icon = { version = "0.21.1", default-features = false }
+rfd = { version = "0.15.4", default-features = false }

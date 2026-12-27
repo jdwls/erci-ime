@@ -331,11 +331,18 @@ impl eframe::App for PairingApp {
                 ui.label(RichText::new("加密文件传输（1 MiB分块 / SHA-256校验）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
                 ui.label(RichText::new(format!("接收目录：{}（重名自动编号；断线保留已完成分块的隐藏临时文件，重发同一文件按已确认偏移续传，最终SHA-256校验）",self.download_dir.trim())).size(11.5).color(Color32::from_rgb(100,112,130)));
                 ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，也可直接把文件拖入窗口").desired_width(f32::INFINITY));
+                ui.horizontal(|ui| {
+                if ui.button("选择文件…").on_hover_text("打开Windows原生文件对话框，可按住Ctrl或Shift多选；选完直接后台加密发送").clicked() {
+                    if let Some(paths)=rfd::FileDialog::new().set_title("选择要通过 ErciLink 加密发送的文件").pick_files() {
+                        if !paths.is_empty() { self.send_file=paths.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("; "); self.queue_files(paths); }
+                    }
+                }
                 if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件（后台不阻塞）").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
                     let paths=self.send_file.split(';').map(str::trim).filter(|s|!s.is_empty()).map(std::path::PathBuf::from).collect::<Vec<_>>();
                     if paths.is_empty(){if let Ok(mut s)=self.status.lock(){*s="请输入文件路径或拖入文件".into();}}
                     else {self.queue_files(paths);}
                 }
+                });
                 let hovering=ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
                 if hovering { ui.label(RichText::new("松开鼠标即可加密发送拖入的文件").size(13.0).strong().color(Color32::from_rgb(8,117,108))); }
                 ui.add_space(10.0); ui.separator(); ui.add_space(6.0);
