@@ -1,0 +1,486 @@
+{
+  "core": {
+    "tables": 4,
+    "raw_rows": 615956,
+    "accepted_rows": 615956,
+    "skipped_rows": 0,
+    "entries": 615840,
+    "unique_words": 613854,
+    "multi_pronunciation_words": 1956,
+    "bytes": 16746625,
+    "MiB": 15.97,
+    "sha256": "93e59ab906ab86b57cf9b7eb2c6a736add2aa07504addb857bb0b77bac7f6b24",
+    "elapsed_compile_sec": 13.62,
+    "scale_places": 0,
+    "by_word_length": {
+      "1": 8529,
+      "2": 128287,
+      "3": 181380,
+      "4": 207090,
+      "6": 24292,
+      "5": 50802,
+      "9": 410,
+      "7": 10842,
+      "8": 3746,
+      "12": 47,
+      "10": 260,
+      "13": 26,
+      "14": 23,
+      "11": 70,
+      "18": 5,
+      "17": 4,
+      "19": 4,
+      "15": 15,
+      "16": 7,
+      "22": 1
+    },
+    "per_table": {
+      "cn_dicts/8105.dict.yaml": {
+        "rows": 8529,
+        "sha256": "5a6bb545d07140406208728aeed70706e84279daeee132f10b069cd6387a042a",
+        "bytes": 99367
+      },
+      "cn_dicts/base.dict.yaml": {
+        "rows": 365756,
+        "sha256": "819cdc83e84889a6eebc4a97e46a6062ae5ab7733d056e38adccdc6479a3079c",
+        "bytes": 9937947
+      },
+      "cn_dicts/ext.dict.yaml": {
+        "rows": 235580,
+        "sha256": "be99d72f2155e45ef57aeb7936a58d44f90e7d4000925e949934f9d7b334ab5e",
+        "bytes": 7711375
+      },
+      "cn_dicts/others.dict.yaml": {
+        "rows": 6091,
+        "sha256": "58da1e6ad3d7f1893bf30c25cca55eff01a27f9eb5757a8d6d93ae800b45c234",
+        "bytes": 149080
+      }
+    }
+  },
+  "full": {
+    "tables": 29,
+    "raw_rows": 2002905,
+    "accepted_rows": 2002682,
+    "skipped_rows": 223,
+    "entries": 1981509,
+    "unique_words": 1967425,
+    "multi_pronunciation_words": 11854,
+    "bytes": 60034205,
+    "MiB": 57.25,
+    "sha256": "221864ccc1ba67ac9a2df78fd5ed7281b1e803c435902989d77d9871217e4ae4",
+    "elapsed_compile_sec": 44.67,
+    "scale_places": 0,
+    "by_word_length": {
+      "1": 51850,
+      "2": 233980,
+      "3": 448357,
+      "4": 721299,
+      "6": 143926,
+      "7": 75569,
+      "8": 35814,
+      "10": 7142,
+      "5": 246542,
+      "9": 11456,
+      "12": 1757,
+      "11": 1950,
+      "13": 797,
+      "16": 126,
+      "17": 93,
+      "14": 589,
+      "15": 196,
+      "18": 34,
+      "19": 21,
+      "21": 3,
+      "20": 7,
+      "22": 1
+    },
+    "per_table": {
+      "cn_dicts/8105.dict.yaml": {
+        "rows": 8529,
+        "sha256": "5a6bb545d07140406208728aeed70706e84279daeee132f10b069cd6387a042a",
+        "bytes": 99367
+      },
+      "cn_dicts/41448.dict.yaml": {
+        "rows": 43326,
+        "skip_non_cjk": 5,
+        "sha256": "b2115eae3aea58190424c22825f6aea12f781ae23ea82b62cd951c41f6d576d5",
+        "bytes": 452149
+      },
+      "cn_dicts/GB18030-2022.dict.yaml": {
+        "skip_columns": 56451,
+        "sha256": "cb1b9cb35eeb06dd04264b87d1312be7141209b118ba811e5298a9fd70e77acd",
+        "bytes": 1418895
+      },
+      "cn_dicts/base.dict.yaml": {
+        "rows": 365756,
+        "sha256": "819cdc83e84889a6eebc4a97e46a6062ae5ab7733d056e38adccdc6479a3079c",
+        "bytes": 9937947
+      },
+      "cn_dicts/ext.dict.yaml": {
+        "rows": 235580,
+        "sha256": "be99d72f2155e45ef57aeb7936a58d44f90e7d4000925e949934f9d7b334ab5e",
+        "bytes": 7711375
+      },
+      "cn_dicts/others.dict.yaml": {
+        "rows": 6091,
+        "sha256": "58da1e6ad3d7f1893bf30c25cca55eff01a27f9eb5757a8d6d93ae800b45c234",
+        "bytes": 149080
+      },
+      "cn_dicts_cell/medication.dict.yaml": {
+        "rows": 129408,
+        "skip_length": 22,
+        "sha256": "f58f41c6167aac2c34fe73f6eeacc00693d27d5adb16b8d977acfd33fa76172f",
+        "bytes": 5522609
+      },
+      "cn_dicts_cell/industry_product.dict.yaml": {
+        "rows": 2980,
+        "sha256": "83bac41f9c637d5653772a4a20665cd10f73ac1762cc3a979b236a65a6c8d8e0",
+        "bytes": 108977
+      },
+      "cn_dicts_cell/exthot.dict.yaml": {
+        "rows": 2081,
+        "sha256": "d1510996d669e303735933afbc3a81aafc501c468c9fa3cfb8767c4a9606da42",
+        "bytes": 50350
+      },
+      "cn_dicts_cell/chess.dict.yaml": {
+        "rows": 154,
+        "sha256": "2233505702dd3223fa7c73ead8f15da3541cd9047516fa834e1e5d7c022b6568",
+        "bytes": 4107
+      },
+      "cn_dicts_cell/chess2.dict.yaml": {
+        "rows": 3222,
+        "sha256": "94c37cc0ace9c67caed6f30866eb06f765aa5a6df31bff8d4f1599ce5b33073f",
+        "bytes": 97902
+      },
+      "cn_dicts_cell/animal.dict.yaml": {
+        "rows": 575,
+        "sha256": "c57169a197638b25dc550496418ba3e1732ea3fdba981eb566f4b6b98a306479",
+        "bytes": 18797
+      },
+      "cn_dicts_cell/game.dict.yaml": {
+        "rows": 151961,
+        "sha256": "835e26c6757d02dbbc39fe54b0e02420f8a30c0a0630046b7dd333eb1dfd12b7",
+        "bytes": 5405761
+      },
+      "cn_dicts_cell/idiom.dict.yaml": {
+        "rows": 48716,
+        "sha256": "a8c019c1d0f6f660d6561faa28e41f378c1407b8c6669f633b76141003df89aa",
+        "bytes": 1665450
+      },
+      "cn_dicts_cell/sport.dict.yaml": {
+        "rows": 13281,
+        "skip_length": 3,
+        "sha256": "eda6dcfa367d3e69a542c59e879311dd0045b38dfa3db99f647d81ff597e6fe2",
+        "bytes": 436778
+      },
+      "cn_dicts_cell/media.dict.yaml": {
+        "rows": 9,
+        "sha256": "028f3513a33290f1d8b97b215775238294a0086af0e7d675a449ba220609f220",
+        "bytes": 317
+      },
+      "cn_dicts_cell/shulihua.dict.yaml": {
+        "rows": 36744,
+        "sha256": "87fd06c33065443f68a16ab2faa3f12ec0c42b4cd582a1b18001bc5b599d008e",
+        "bytes": 1328820
+      },
+      "cn_dicts_cell/food.dict.yaml": {
+        "rows": 144438,
+        "sha256": "172ea6e0e7d5a8a4f0d5c9031a234350ad2e854627bd1333b262d78654286f31",
+        "bytes": 4573575
+      },
+      "cn_dicts_cell/inputmethod.dict.yaml": {
+        "rows": 123,
+        "skip_length": 1,
+        "sha256": "20008c6997112c269061d45572d353df5b9bd83c47bbd1c5bc35ccf64c7855f6",
+        "bytes": 4067
+      },
+      "cn_dicts_cell/history.dict.yaml": {
+        "rows": 19957,
+        "sha256": "ef2a7e08e9d2729d36d1e24cbd3f3444cca1b0eb4fae11cc0e0f925cf1525305",
+        "bytes": 465641
+      },
+      "cn_dicts_cell/place.dict.yaml": {
+        "rows": 7167,
+        "skip_non_cjk": 24,
+        "sha256": "903ac0e2f951e9bd1ca930bc348939bd58822b2ea0691419ad97b8e494eb6a0b",
+        "bytes": 184150
+      },
+      "cn_dicts_cell/geography.dict.yaml": {
+        "rows": 2607,
+        "sha256": "f78cec3f88f6bbcb8970c6174d68819df16d0f1a7731fa8ecf30f7e15602b956",
+        "bytes": 85547
+      },
+      "cn_dicts_cell/name2.dict.yaml": {
+        "rows": 18360,
+        "sha256": "556cf9fa06032a6b41fb0727eed1e93dd739a6fde6c48a4d90b00a9a9272e5b4",
+        "bytes": 588787
+      },
+      "cn_dicts_cell/literature.dict.yaml": {
+        "rows": 35835,
+        "skip_length": 2,
+        "sha256": "f8690a7f64c5d3523a726eb4388a3bf59d62dc7aafa495596198d63655bea869",
+        "bytes": 1398184
+      },
+      "cn_dicts_cell/music.dict.yaml": {
+        "rows": 23,
+        "sha256": "0b5822b6ca5ce738b50bdb524cebc86b74a733cc0afe47426c24ec97b6d65c33",
+        "bytes": 697
+      },
+      "cn_dicts_cell/computer.dict.yaml": {
+        "rows": 35,
+        "sha256": "a92fe61d48b53d1d20f1e66be4ca83ac2e8be0caa1fa3f383c5c15de6cb7d5ea",
+        "bytes": 1030
+      },
+      "cn_dicts_cell/composite.dict.yaml": {
+        "rows": 622717,
+        "sha256": "a3f5ddf9775a2a53115f95a91b3cf544b0f048386658e4ad6d0ff32d8489f5ca",
+        "bytes": 21179409
+      },
+      "cn_dicts_cell/luna.dict.yaml": {
+        "rows": 97965,
+        "skip_non_cjk": 166,
+        "sha256": "a684f9bc7dcb9bbd3be3d6125dd50b342e3864a5e92dd1ac48d2e2260d294699",
+        "bytes": 2248452
+      },
+      "cn_dicts_cell/name.dict.yaml": {
+        "rows": 5265,
+        "sha256": "788f5cf6281714cd30caac27202cc2801b28b9593704efade6b3a7b71a505306",
+        "bytes": 131606
+      }
+    }
+  },
+  "delta": {
+    "entries": 1365669,
+    "unique_words": 1353571,
+    "multi_pronunciation_words": 9898,
+    "bytes": 43287580,
+    "raw_rows": 1386949,
+    "accepted_rows": 1386726
+  },
+  "added_entries": 1365669,
+  "added_words": 1353571,
+  "added_entries_existing_word": 2978,
+  "size_growth_percent": 258.49,
+  "entries_growth_percent": 221.76,
+  "baseline_query_count": 522747,
+  "baseline_queries_with_candidates": 522747,
+  "top1_unchanged": 518912,
+  "top1_unchanged_percent": 99.27,
+  "baseline_top1_still_in_full_top5": 522747,
+  "baseline_top1_still_in_full_top5_percent": 100.0,
+  "top1_changed_examples": [
+    [
+      "cunyin",
+      "寸阴",
+      "存银"
+    ],
+    [
+      "bufuren",
+      "不负人",
+      "步夫人"
+    ],
+    [
+      "leiyuansu",
+      "雷元素",
+      "镭元素"
+    ],
+    [
+      "youyiqing",
+      "有疫情",
+      "游一庆"
+    ],
+    [
+      "shenruqianchudejiangjie",
+      "深入浅出地讲解",
+      "深入浅出的讲解"
+    ],
+    [
+      "tanjing",
+      "探井",
+      "谭晶"
+    ],
+    [
+      "waijiaojigou",
+      "外交机构",
+      "外教机构"
+    ],
+    [
+      "yiluchang",
+      "一路长",
+      "一路唱"
+    ],
+    [
+      "bulunruike",
+      "不伦瑞克",
+      "布伦瑞克"
+    ],
+    [
+      "shiguai",
+      "石拐",
+      "石怪"
+    ],
+    [
+      "buduandetisheng",
+      "不断地提升",
+      "不断的提升"
+    ],
+    [
+      "jingjingyeyedegongzuo",
+      "兢兢业业地工作",
+      "兢兢业业的工作"
+    ],
+    [
+      "keyihenmingxiandekandao",
+      "可以很明显地看到",
+      "可以很明显的看到"
+    ],
+    [
+      "shuangjing",
+      "双井",
+      "双晶"
+    ],
+    [
+      "bananqu",
+      "巴南区",
+      "办案区"
+    ],
+    [
+      "shadema",
+      "啥的吗",
+      "傻的吗"
+    ],
+    [
+      "yuzuo",
+      "御座",
+      "余座"
+    ],
+    [
+      "liyumei",
+      "李玉梅",
+      "力与美"
+    ],
+    [
+      "toujia",
+      "头家",
+      "透甲"
+    ],
+    [
+      "shenghu",
+      "圣湖",
+      "圣护"
+    ]
+  ],
+  "added_entry_ranks": {
+    "1": 654403,
+    "2_5": 29680,
+    "6_20": 6363,
+    "21_100": 1129,
+    "missing_positive": 671044
+  },
+  "new_words_exposed_in_top20": 690335,
+  "new_words_exposed_anywhere_positive": 691525,
+  "new_words_top20_exposure_percent": 51.0,
+  "new_words_positive_weight": 691525,
+  "new_words_zero_weight_only": 662046,
+  "new_words_top1_at_own_pronunciation": 654308,
+  "new_words_top5_at_own_pronunciation": 683979,
+  "core_zlib9_bytes": 6923703,
+  "full_zlib9_bytes": 23014517,
+  "estimated_compressed_growth_bytes": 16090814,
+  "full_per_table": {
+    "cn_dicts/8105.dict.yaml": {
+      "rows": 8529
+    },
+    "cn_dicts/41448.dict.yaml": {
+      "rows": 43326,
+      "skip_non_cjk": 5
+    },
+    "cn_dicts/GB18030-2022.dict.yaml": {
+      "skip_columns": 56451
+    },
+    "cn_dicts/base.dict.yaml": {
+      "rows": 365756
+    },
+    "cn_dicts/ext.dict.yaml": {
+      "rows": 235580
+    },
+    "cn_dicts/others.dict.yaml": {
+      "rows": 6091
+    },
+    "cn_dicts_cell/medication.dict.yaml": {
+      "rows": 129408,
+      "skip_length": 22
+    },
+    "cn_dicts_cell/industry_product.dict.yaml": {
+      "rows": 2980
+    },
+    "cn_dicts_cell/exthot.dict.yaml": {
+      "rows": 2081
+    },
+    "cn_dicts_cell/chess.dict.yaml": {
+      "rows": 154
+    },
+    "cn_dicts_cell/chess2.dict.yaml": {
+      "rows": 3222
+    },
+    "cn_dicts_cell/animal.dict.yaml": {
+      "rows": 575
+    },
+    "cn_dicts_cell/game.dict.yaml": {
+      "rows": 151961
+    },
+    "cn_dicts_cell/idiom.dict.yaml": {
+      "rows": 48716
+    },
+    "cn_dicts_cell/sport.dict.yaml": {
+      "rows": 13281,
+      "skip_length": 3
+    },
+    "cn_dicts_cell/media.dict.yaml": {
+      "rows": 9
+    },
+    "cn_dicts_cell/shulihua.dict.yaml": {
+      "rows": 36744
+    },
+    "cn_dicts_cell/food.dict.yaml": {
+      "rows": 144438
+    },
+    "cn_dicts_cell/inputmethod.dict.yaml": {
+      "rows": 123,
+      "skip_length": 1
+    },
+    "cn_dicts_cell/history.dict.yaml": {
+      "rows": 19957
+    },
+    "cn_dicts_cell/place.dict.yaml": {
+      "rows": 7167,
+      "skip_non_cjk": 24
+    },
+    "cn_dicts_cell/geography.dict.yaml": {
+      "rows": 2607
+    },
+    "cn_dicts_cell/name2.dict.yaml": {
+      "rows": 18360
+    },
+    "cn_dicts_cell/literature.dict.yaml": {
+      "rows": 35835,
+      "skip_length": 2
+    },
+    "cn_dicts_cell/music.dict.yaml": {
+      "rows": 23
+    },
+    "cn_dicts_cell/computer.dict.yaml": {
+      "rows": 35
+    },
+    "cn_dicts_cell/composite.dict.yaml": {
+      "rows": 622717
+    },
+    "cn_dicts_cell/luna.dict.yaml": {
+      "rows": 97965,
+      "skip_non_cjk": 166
+    },
+    "cn_dicts_cell/name.dict.yaml": {
+      "rows": 5265
+    }
+  }
+}

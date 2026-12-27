@@ -1,0 +1,157 @@
+{
+  "repository": "https://github.com/gaboolic/rime-frost",
+  "commit": "ade959e0964b620c6dadbb90625af899199321c1",
+  "license": "GPL-3.0",
+  "tables": [
+    {
+      "path": "cn_dicts/8105.dict.yaml",
+      "bytes": 99367,
+      "git_blob_sha1": "9cbfe2acf59bb3124993d4b8b3b271f8e246b72d"
+    },
+    {
+      "path": "cn_dicts/41448.dict.yaml",
+      "bytes": 452149,
+      "git_blob_sha1": "4bb1a2f6ec1fc55f00994c17ad44344d807a5e42"
+    },
+    {
+      "path": "cn_dicts/GB18030-2022.dict.yaml",
+      "bytes": 1418895,
+      "git_blob_sha1": "4962e20be82764226a95a7ed5ee50fb447454af5"
+    },
+    {
+      "path": "cn_dicts/base.dict.yaml",
+      "bytes": 9937947,
+      "git_blob_sha1": "d6f6f637c8f76895740f4ac45a24b9b9a1ca0093"
+    },
+    {
+      "path": "cn_dicts/ext.dict.yaml",
+      "bytes": 7711375,
+      "git_blob_sha1": "aac54e8b75521e3b4457ab954abf0e32e506004a"
+    },
+    {
+      "path": "cn_dicts/others.dict.yaml",
+      "bytes": 149080,
+      "git_blob_sha1": "9e0d88b5db234364dcb67c58865e44109755bb3e"
+    },
+    {
+      "path": "cn_dicts/corrections.dict.yaml",
+      "bytes": 6885,
+      "git_blob_sha1": "d666f70a7419d4367e8f4fcac837eb8b030084df"
+    },
+    {
+      "path": "cn_dicts_cell/medication.dict.yaml",
+      "bytes": 5522609,
+      "git_blob_sha1": "cd89b00e4493b2188b7b7eacf3fcb7daffb293b8"
+    },
+    {
+      "path": "cn_dicts_cell/industry_product.dict.yaml",
+      "bytes": 108977,
+      "git_blob_sha1": "c3b6d9a72a82a09cd8eeba13ebe5881b0b45bc47"
+    },
+    {
+      "path": "cn_dicts_cell/exthot.dict.yaml",
+      "bytes": 50350,
+      "git_blob_sha1": "d1a08842911f6ec9c7452e34c3c3fe94d14ec7c8"
+    },
+    {
+      "path": "cn_dicts_cell/chess.dict.yaml",
+      "bytes": 4107,
+      "git_blob_sha1": "3a7a2526e4d38390c08087761c4e4a459637845a"
+    },
+    {
+      "path": "cn_dicts_cell/chess2.dict.yaml",
+      "bytes": 97902,
+      "git_blob_sha1": "af2c05f6a9274e4e4f5e9fbe82efc1b7c2559d38"
+    },
+    {
+      "path": "cn_dicts_cell/animal.dict.yaml",
+      "bytes": 18797,
+      "git_blob_sha1": "5fdce9eaee6c229e3476109c7d134c6f93ec8490"
+    },
+    {
+      "path": "cn_dicts_cell/game.dict.yaml",
+      "bytes": 5405761,
+      "git_blob_sha1": "633729394972612fc0a267f30303bd7ed424f58b"
+    },
+    {
+      "path": "cn_dicts_cell/idiom.dict.yaml",
+      "bytes": 1665450,
+      "git_blob_sha1": "023e27dad7024578d5876b2d094a7ec048ca9b97"
+    },
+    {
+      "path": "cn_dicts_cell/sport.dict.yaml",
+      "bytes": 436778,
+      "git_blob_sha1": "863b08c1109eb14e3ec0f87afb1af02f6b6cd36f"
+    },
+    {
+      "path": "cn_dicts_cell/media.dict.yaml",
+      "bytes": 317,
+      "git_blob_sha1": "26606b4f5202c8b0a658a367f54780500630536d"
+    },
+    {
+      "path": "cn_dicts_cell/shulihua.dict.yaml",
+      "bytes": 1328820,
+      "git_blob_sha1": "32c5926e2b5687614d1290ef828497140f3c7ace"
+    },
+    {
+      "path": "cn_dicts_cell/food.dict.yaml",
+      "bytes": 4573575,
+      "git_blob_sha1": "cdd0c4815c9eabb3c7e2f25758bf247f645e925e"
+    },
+    {
+      "path": "cn_dicts_cell/inputmethod.dict.yaml",
+      "bytes": 4067,
+      "git_blob_sha1": "27d033e39cbc7f1f9fa7a6c2c08fcd47ee7dd747"
+    },
+    {
+      "path": "cn_dicts_cell/history.dict.yaml",
+      "bytes": 465641,
+      "git_blob_sha1": "0636997ae650627bb6e22cb6bba0550254f4212c"
+    },
+    {
+      "path": "cn_dicts_cell/place.dict.yaml",
+      "bytes": 184150,
+      "git_blob_sha1": "da8c75e439fab3e207ecaaf7dc0381876a9a53ae"
+    },
+    {
+      "path": "cn_dicts_cell/geography.dict.yaml",
+      "bytes": 85547,
+      "git_blob_sha1": "e94cc9ab44e78fed4201578d93ea0eb03cf79250"
+    },
+    {
+      "path": "cn_dicts_cell/name2.dict.yaml",
+      "bytes": 588787,
+      "git_blob_sha1": "4093286d5b073cd41f872c0f935d5b1023fafe69"
+    },
+    {
+      "path": "cn_dicts_cell/literature.dict.yaml",
+      "bytes": 1398184,
+      "git_blob_sha1": "ece277c41fc9daa8b5f7d7d7ec9a4bc993e6b510"
+    },
+    {
+      "path": "cn_dicts_cell/music.dict.yaml",
+      "bytes": 697,
+      "git_blob_sha1": "a1ee68344022dede18164309e87ece1cf4779194"
+    },
+    {
+      "path": "cn_dicts_cell/computer.dict.yaml",
+      "bytes": 1030,
+      "git_blob_sha1": "0a9592d65d3bfd15116b3b48a45268a81b2716fa"
+    },
+    {
+      "path": "cn_dicts_cell/composite.dict.yaml",
+      "bytes": 21179409,
+      "git_blob_sha1": "b525ad63df770f9a3b0d4fa74ebe26ea2adec6c5"
+    },
+    {
+      "path": "cn_dicts_cell/luna.dict.yaml",
+      "bytes": 2248452,
+      "git_blob_sha1": "ad44095edf858cb3d541f50a54f9734b3818764d"
+    },
+    {
+      "path": "cn_dicts_cell/name.dict.yaml",
+      "bytes": 131606,
+      "git_blob_sha1": "b428584c593ab04cb4d02b9e65159e37927fe300"
+    }
+  ]
+}
