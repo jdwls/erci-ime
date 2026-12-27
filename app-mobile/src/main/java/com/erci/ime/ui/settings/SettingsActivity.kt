@@ -80,13 +80,16 @@ class SettingsActivity : Activity() {
         applyWindowColors(palette)
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(palette.panelBg)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.panelBg, palette.panelHeader, palette.panelBg),
+            )
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f).toInt(), dp(6f).toInt(), dp(16f).toInt(), dp(24f).toInt())
+            setPadding(dp(16f).toInt(), dp(4f).toInt(), dp(16f).toInt(), dp(32f).toInt())
         }
         scroll.addView(
             content,
@@ -100,15 +103,7 @@ class SettingsActivity : Activity() {
         content.addView(buildHeroCard(palette))
 
         content.addView(sectionHeader(palette, R.string.settings_section_theme))
-        val themeGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (mode in ThemeMode.entries) {
-            themeGroup.addView(
-                buildThemeRow(palette, mode),
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { bottomMargin = dp(8f).toInt() },
-            )
-        }
-        content.addView(themeGroup)
+        content.addView(buildThemePicker(palette))
 
         content.addView(sectionHeader(palette, R.string.settings_section_haptics))
         content.addView(buildHapticToggle(palette))
@@ -247,30 +242,126 @@ class SettingsActivity : Activity() {
 
     // ------------------------------------------------------------ 卡片
 
+    /** M35：品牌主视觉从重复标题卡改为可自适应主题色的渐变横幅，版本改为白色描边胶囊。 */
     private fun buildHeroCard(palette: ThemePalette): View {
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f).toInt(), dp(14f).toInt(), dp(16f).toInt(), dp(14f).toInt())
-            background = solidBackground(palette.panelCard, 14f)
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f).toInt(), dp(18f).toInt(), dp(16f).toInt(), dp(18f).toInt())
+            elevation = dp(2f)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(palette.primaryButtonBg, darken(palette.primaryButtonBg, 0.28f)),
+            ).apply { cornerRadius = dp(22f) }
+            contentDescription = getString(R.string.app_name) + "，" + getString(R.string.settings_version_format, versionName())
         }
-        card.addView(
-            TextView(this).apply {
-                text = getString(R.string.app_name)
-                textSize = 22f
-                setTextColor(palette.panelText)
-                typeface = Typeface.DEFAULT_BOLD
-                includeFontPadding = false
-            },
-        )
-        card.addView(
-            TextView(this).apply {
-                text = getString(R.string.settings_version_format, versionName())
-                textSize = 13f
-                setTextColor(palette.panelSecondary)
-                setPadding(0, dp(4f).toInt(), 0, 0)
-            },
-        )
+        val mark = TextView(this).apply {
+            text = "二"
+            textSize = 25f
+            setTextColor(android.graphics.Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE; cornerRadius = dp(17f)
+                setColor(android.graphics.Color.argb(42, 255, 255, 255))
+                setStroke(dp(1f).toInt(), android.graphics.Color.argb(76, 255, 255, 255))
+            }
+        }
+        card.addView(mark, LinearLayout.LayoutParams(dp(56f).toInt(), dp(56f).toInt()))
+        val copy = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(TextView(this).apply {
+            text = getString(R.string.app_name); textSize = 23f; setTextColor(android.graphics.Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD; includeFontPadding = false
+        })
+        titleRow.addView(TextView(this).apply {
+            text = "v" + versionName(); textSize = 11f; setTextColor(android.graphics.Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; includeFontPadding = false
+            setPadding(dp(8f).toInt(), 0, dp(8f).toInt(), 0)
+            background = solidBackground(android.graphics.Color.argb(44, 255, 255, 255), 10f)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(23f).toInt()).apply { marginStart = dp(9f).toInt() })
+        copy.addView(titleRow)
+        copy.addView(TextView(this).apply {
+            text = getString(R.string.settings_brand_tagline); textSize = 12.5f
+            setTextColor(android.graphics.Color.argb(225, 255, 255, 255)); includeFontPadding = false
+            setPadding(0, dp(7f).toInt(), 0, 0)
+        })
+        card.addView(copy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(14f).toInt() })
         return card
+    }
+
+    /** M35：四个占满整行的主题单选改为同一卡片内的 2×2 实时配色预览。 */
+    private fun buildThemePicker(palette: ThemePalette): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7f).toInt(), dp(7f).toInt(), dp(7f).toInt(), dp(7f).toInt())
+            background = surface(palette, palette.panelCard, 20f, palette.panelCardStroke)
+        }
+        val rows = ThemeMode.entries.chunked(2)
+        rows.forEachIndexed { index, pair ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (mode in pair) row.addView(buildThemeTile(palette, mode), LinearLayout.LayoutParams(0, dp(112f).toInt(), 1f).apply {
+                if (row.childCount > 0) marginStart = dp(4f).toInt()
+            })
+            if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(4f).toInt() })
+            card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                if (index > 0) topMargin = dp(4f).toInt()
+            })
+        }
+        return card
+    }
+
+    private fun buildThemeTile(palette: ThemePalette, mode: ThemeMode): View {
+        val selected = ThemeRepository.mode() == mode
+        val title = getString(themeTitleRes(mode))
+        val desc = getString(themeDescRes(mode))
+        val preview = ThemeRepository.resolve(mode, palette.isDark)
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f).toInt(), dp(11f).toInt(), dp(10f).toInt(), dp(12f).toInt())
+            minimumHeight = dp(112f).toInt()
+            background = surface(palette, if (selected) palette.pinnedBg else palette.panelCard, 15f,
+                if (selected) palette.primaryButtonBg else palette.panelDivider, if (selected) 2f else 1f)
+            isClickable = true; isFocusable = true
+            contentDescription = title + "，" + desc + if (selected) "，" + getString(R.string.settings_selected) else ""
+            setOnClickListener {
+                if (ThemeRepository.mode() != mode) ThemeRepository.setMode(mode)
+                // SYSTEM 与显式 PAPER 解析出的调色板可能相同，仓库不会通知；设置页自己刷新选中态。
+                if (renderedPalette == ThemeRepository.current()) render()
+            }
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val swatch = FrameLayout(this).apply {
+            background = if (mode == ThemeMode.SYSTEM) GradientDrawable(GradientDrawable.Orientation.BL_TR,
+                intArrayOf(ThemePalette.Paper.primaryButtonBg, ThemePalette.Night.panelBg, ThemePalette.Celadon.accent))
+                .apply { cornerRadius = dp(12f) }
+            else surface(preview, preview.panelBg, 12f, preview.panelCardStroke, 2f).let { outer ->
+                // 用主题实际底色作预览，再叠一枚 accent 圆点表现按键/强调色。
+                GradientDrawable().apply { cornerRadius = dp(12f); setColor(preview.panelBg); setStroke(dp(1.5f).toInt(), preview.panelDivider) }
+            }
+        }
+        swatch.addView(View(this).apply { background = solidBackground(if (mode == ThemeMode.SYSTEM) ThemePalette.Paper.accent else preview.accent, 4f) },
+            FrameLayout.LayoutParams(dp(12f).toInt(), dp(12f).toInt(), Gravity.CENTER))
+        top.addView(swatch, LinearLayout.LayoutParams(dp(34f).toInt(), dp(25f).toInt()))
+        val check = TextView(this).apply {
+            text = if (selected) "✓" else "○"; textSize = if (selected) 12f else 13f
+            gravity = Gravity.CENTER; includeFontPadding = false
+            setTextColor(if (selected) android.graphics.Color.WHITE else palette.panelSecondary)
+            background = if (selected) solidBackground(palette.primaryButtonBg, 10f) else null
+        }
+        top.addView(check, LinearLayout.LayoutParams(dp(22f).toInt(), dp(22f).toInt()).apply { marginStart = dp(6f).toInt() })
+        val spacer = View(this); top.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(TextView(this).apply {
+            text = title; textSize = 14.5f; setTextColor(palette.panelText)
+            typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT; includeFontPadding = false
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5f).toInt() })
+        tile.addView(top)
+        tile.addView(TextView(this).apply {
+            text = desc; textSize = 11.5f; setTextColor(palette.panelSecondary); includeFontPadding = false
+            maxLines = 2; setPadding(0, dp(9f).toInt(), 0, 0)
+        })
+        return tile
     }
 
     private fun buildThemeRow(palette: ThemePalette, mode: ThemeMode): View {
@@ -788,6 +879,23 @@ class SettingsActivity : Activity() {
     }
 
     // ------------------------------------------------------------ 绘制小工具
+
+    private fun surface(palette: ThemePalette, color: Int, cornerDp: Float, strokeColor: Int, strokeDp: Float = 1f): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(cornerDp)
+            setColor(color)
+            setStroke(dp(strokeDp).toInt().coerceAtLeast(1), strokeColor)
+        }
+
+    private fun darken(color: Int, amount: Float): Int {
+        val factor = 1f - amount.coerceIn(0f, 1f)
+        return android.graphics.Color.rgb(
+            (android.graphics.Color.red(color) * factor).toInt(),
+            (android.graphics.Color.green(color) * factor).toInt(),
+            (android.graphics.Color.blue(color) * factor).toInt(),
+        )
+    }
 
     private fun solidBackground(color: Int, cornerDp: Float): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
