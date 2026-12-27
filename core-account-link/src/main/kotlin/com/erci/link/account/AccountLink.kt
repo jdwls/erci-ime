@@ -310,12 +310,16 @@ class AccountLinkNode(
         cipher.updateAAD(aad)
         val encrypted = cipher.doFinal(plain)
         val envelope = json.encodeToString(E2eEnvelope(kind = "clipboard", from = deviceId, nonce = b64(nonce), cipher = b64(encrypted))) + "\n"
+        if (connections.isEmpty()) throw IllegalStateException("没有已认证在线连接（连接表为空）")
         var sent = 0
+        var lastError: String? = null
         for ((_, socket) in connections) {
             synchronized(socket) {
                 runCatching { socket.getOutputStream().write(envelope.toByteArray(Charsets.UTF_8)); socket.getOutputStream().flush(); sent++ }
+                    .onFailure { lastError = it.javaClass.simpleName }
             }
         }
+        if (sent == 0) throw IllegalStateException("加密完成但写入失败：${lastError ?: "unknown"}")
         return sent
     }
 

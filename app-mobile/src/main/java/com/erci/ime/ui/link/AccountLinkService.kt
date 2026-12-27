@@ -22,7 +22,10 @@ class AccountLinkService : Service() {
         fun statusText(): String = status
         fun isActive(): Boolean = node != null
         fun stopPairing() = this@AccountLinkService.stopPairing()
-        fun sendClipboard(text: String): Result<Int> = runCatching { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }
+        /** 网络写必须在工作线程；返回真实结果给页面，错误不含文本/密钥。 */
+        fun sendClipboard(text: String): Result<Int> = runCatching {
+            worker.submit(java.util.concurrent.Callable { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }).get(3, java.util.concurrent.TimeUnit.SECONDS)
+        }
         fun lastReceived(): String = lastReceived
     }
 
@@ -43,9 +46,12 @@ class AccountLinkService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_SEND_CLIPBOARD) {
-            val sent = runCatching { requireNotNull(node) { "自动配对未开启" }.sendClipboard(intent.getStringExtra(EXTRA_CLIPBOARD_TEXT).orEmpty()) }
-            status = sent.fold({ "已加密发送到 $it 台在线设备" }, { "发送失败：${it.message ?: "未知错误"}" })
-            updateNotification(status)
+            val text = intent.getStringExtra(EXTRA_CLIPBOARD_TEXT).orEmpty()
+            worker.execute {
+                val sent = runCatching { requireNotNull(node) { "自动配对未开启" }.sendClipboard(text) }
+                status = sent.fold({ "已加密发送到 $it 台在线设备 · 当前连接 ${node?.peerCount ?: 0}" }, { "发送失败：${it.message ?: "未知错误"} · 当前连接 ${node?.peerCount ?: 0}" })
+                updateNotification(status)
+            }
             return START_NOT_STICKY
         }
         val account = intent?.getStringExtra(EXTRA_ACCOUNT).orEmpty()
@@ -82,11 +88,11 @@ class AccountLinkService : Service() {
     private fun onNodeEvent(event: AccountLinkEvent) {
         status = when (event) {
             is AccountLinkEvent.Listening -> "正在同一局域网寻找同一账号的设备…"
-            is AccountLinkEvent.Paired -> "已配对：${event.peer.name}（${event.peer.platform}）"
+            is AccountLinkEvent.Paired -> "已配对：${event.peer.name}（${event.peer.platform}） · 在线连接 ${node?.peerCount ?: 0}"
             is AccountLinkEvent.AuthenticationFailed -> "认证未通过：请确认两端账号、密码完全一致"
             is AccountLinkEvent.Disconnected -> "对方已断开，继续自动寻找设备…"
             is AccountLinkEvent.Error -> "网络提示：${event.message}"
-            is AccountLinkEvent.Clipboard -> { lastReceived = event.text; "收到加密文字（${event.text.length} 字符），仅保存在本次服务内存中" }
+            is AccountLinkEvent.Clipboard -> { lastReceived = event.text; "收到加密文字（${event.text.length} 字符） · 在线连接 ${node?.peerCount ?: 0}；仅保存在本次服务内存中" }
         }
         updateNotification(status)
     }
