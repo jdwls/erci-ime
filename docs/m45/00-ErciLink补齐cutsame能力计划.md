@@ -50,3 +50,4 @@
 - Rust v0.1.53预览包新增用户级`install.ps1`/`uninstall.ps1`：默认 `%LOCALAPPDATA%\ErciLink`、开始菜单快捷方式、可选右键菜单，不要求管理员、不递归删用户文件。临时发布布局冒烟安装/版本读取/快捷方式校验/卸载清理通过；不是MSI、不含自动升级。
 - 发布同步：GitHub预发布 `v0.1.59`（Android arm64/模拟器双APK）与 `rust-v0.1.53-preview1`（Windows x64预览包ZIP，含安装脚本）已上传资产并核对状态均为uploaded；均为debug/便携预览，不是正式签名商店包或MSI。源码推送曾网络失败，后HTTP/2同步到ad4e87e及提交后的文档更新。
 - 多设备并行流（Rust v0.1.54 / Android v0.1.60）：默认广播不再逐台等待，每台在线设备独立并行加密流；Android最多4条并发、其余排队，取消仍共同生效。同一文件发给多台时transfer_id相同，确认队列改为“对端ID|传输ID”隔离，接收端和分块线格式不变。Rust完整23项与Android核心13项回归继续通过、双端构建/lint通过。仅实现跨设备并行；单台设备内部仍为1MiB单流，未声称单连接多流加速或吞吐基准。GitHub预发布`v0.1.60`双APK与`rust-v0.1.54-preview1`ZIP已上传并查询均为uploaded，源码babb49b已推送；之前v0.1.59/v0.1.53预发布保留。
+- 桌面 UI v0.1.55：重构 `desktop-rs/src/gui.rs`，默认窗口760×860；深色品牌头部+状态胶囊，连接/文字/文件三张主卡片、两列账号输入、独立进度/暂停/失败提示卡、默认折叠的全宽设备设置与加密历史入口、统一圆角/描边/按钮层级。保留原回调与设置可编辑性，不改协议。实际启动截图验收首屏、滚动文件区、展开设置、展开历史；视觉证据 `docs/m45/assets/desktop-ui-v0.1.55-home.png`。CUA窗口截图受egui `WINDOW_CHANGED`影响，使用非前台Win32 PrintWindow与UIA树确认，不将此归为功能缺陷。

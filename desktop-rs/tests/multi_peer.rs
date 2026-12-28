@@ -34,8 +34,12 @@ fn default_file_send_reaches_all_authenticated_online_devices() {
     a.start().unwrap(); b.start().unwrap(); c.start().unwrap();
     let until=Instant::now()+Duration::from_secs(15);
     while Instant::now()<until && (a.peer_count()<2 || b.peer_count()<1 || c.peer_count()<1) { std::thread::sleep(Duration::from_millis(30)); }
-    let errors:Vec<String>=ra.try_iter().filter_map(|e|match e{Event::Error(m)=>Some(m), _=>None}).collect();
-    assert!(a.peer_count()>=2 && b.peer_count()>=1 && c.peer_count()>=1,"三端应形成多设备在线拓扑；a={} b={} c={} errors={errors:?}",a.peer_count(),b.peer_count(),c.peer_count());
+    if !(a.peer_count()>=2 && b.peer_count()>=1 && c.peer_count()>=1) {
+        let ea:Vec<String>=ra.try_iter().map(|e|format!("{e:?}")).collect();
+        let eb:Vec<String>=rb.try_iter().map(|e|format!("{e:?}")).collect();
+        let ec:Vec<String>=rc.try_iter().map(|e|format!("{e:?}")).collect();
+        panic!("三端应形成多设备在线拓扑；a={} {:?} id={} events={ea:?}\nb={} {:?} id={} events={eb:?}\nc={} {:?} id={} events={ec:?}",a.peer_count(),a.peers_snapshot(),a.device_id(),b.peer_count(),b.peers_snapshot(),b.device_id(),c.peer_count(),c.peers_snapshot(),c.device_id());
+    }
     let input=src.join("发到两台.bin"); let bytes:Vec<u8>=(0..1024*1024+6543).map(|i|((i*19+i/71)%251) as u8).collect(); fs::write(&input,&bytes).unwrap();
     let (tid,total,peers)=a.send_file(&input).expect("默认应发送到全部在线设备"); assert_eq!(total,bytes.len() as u64); assert_eq!(peers,2); assert!(!tid.is_empty());
     let pb=wait_received(&rb); let pc=wait_received(&rc); assert_eq!(fs::read(pb).unwrap(),bytes); assert_eq!(fs::read(pc).unwrap(),bytes);

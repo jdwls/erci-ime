@@ -9,6 +9,41 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WINDOW_TITLE: &str = "ErciLink · Rust";
+const BG: Color32 = Color32::from_rgb(238, 243, 250);
+const CARD: Color32 = Color32::WHITE;
+const INK: Color32 = Color32::from_rgb(20, 32, 51);
+const MUTED: Color32 = Color32::from_rgb(91, 106, 128);
+const BORDER: Color32 = Color32::from_rgb(220, 229, 241);
+const NAVY: Color32 = Color32::from_rgb(15, 30, 53);
+const PRIMARY: Color32 = Color32::from_rgb(23, 105, 224);
+const PRIMARY_DARK: Color32 = Color32::from_rgb(24, 79, 150);
+const TEAL: Color32 = Color32::from_rgb(12, 139, 122);
+const TEAL_DARK: Color32 = Color32::from_rgb(9, 94, 86);
+const MINT: Color32 = Color32::from_rgb(235, 248, 244);
+const SLATE: Color32 = Color32::from_rgb(88, 101, 120);
+const DANGER: Color32 = Color32::from_rgb(190, 49, 60);
+const WARN: Color32 = Color32::from_rgb(154, 92, 12);
+
+fn action_button(text: &str, fill: Color32, min_width: f32) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_owned()).size(14.0).strong().color(Color32::WHITE)).fill(fill).corner_radius(9.0).min_size(Vec2::new(min_width, 40.0))
+}
+fn soft_button(text: &str, min_width: f32, min_height: f32) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_owned()).size(13.0).strong().color(PRIMARY_DARK)).fill(Color32::from_rgb(235, 243, 255)).corner_radius(8.0).min_size(Vec2::new(min_width, min_height))
+}
+fn compact_button(text: impl Into<String>, fill: Color32, color: Color32) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.into()).size(12.0).strong().color(color)).fill(fill).corner_radius(8.0).min_size(Vec2::new(0.0, 30.0))
+}
+fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(18.0).inner_margin(18.0).show(ui, add_contents).inner
+}
+fn fold_row(ui: &mut egui::Ui, title: &str, open: bool) -> bool {
+    let text = format!("{}  ·  {}", title, if open { "点击收起" } else { "点击展开" });
+    ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(text).size(14.0).strong().color(INK)).fill(Color32::from_rgb(242, 247, 253)).corner_radius(12.0)).clicked()
+}
+fn section_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.label(RichText::new(title).size(18.0).strong().color(INK));
+    ui.label(RichText::new(subtitle).size(12.5).color(MUTED));
+}
 static TRAY_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 const TRAY_SHOW_ID: &str = "erci-rust-tray-show";
 const TRAY_QUIT_ID: &str = "erci-rust-tray-quit";
@@ -58,8 +93,8 @@ pub fn run(activated: Arc<std::sync::atomic::AtomicBool>) -> eframe::Result<()> 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ErciLink · Rust")
-            .with_inner_size(Vec2::new(620.0, 900.0))
-            .with_min_inner_size(Vec2::new(500.0, 640.0)),
+            .with_inner_size(Vec2::new(760.0, 860.0))
+            .with_min_inner_size(Vec2::new(600.0, 680.0)),
         ..Default::default()
     };
     eframe::run_native("ErciLink · Rust", options, Box::new(move |cc| Ok(Box::new(PairingApp::new(cc, activated)))))
@@ -101,14 +136,24 @@ struct PairingApp {
     pending_send: Vec<std::path::PathBuf>,
     context_note: String,
     outgoing: Arc<Mutex<OutgoingState>>,
+    show_settings: bool,
+    show_history: bool,
 }
 
 impl PairingApp {
     fn new(cc: &eframe::CreationContext<'_>, activation: Arc<std::sync::atomic::AtomicBool>) -> Self {
         install_cjk_font(&cc.egui_ctx);
         let mut visuals = egui::Visuals::light();
-        visuals.panel_fill = Color32::from_rgb(244, 246, 251);
-        visuals.window_fill = Color32::from_rgb(244, 246, 251);
+        visuals.panel_fill = BG;
+        visuals.window_fill = BG;
+        visuals.faint_bg_color = Color32::from_rgb(246, 248, 252);
+        visuals.selection.bg_fill = Color32::from_rgb(196, 222, 255);
+        visuals.selection.stroke = egui::Stroke::new(1.0, PRIMARY);
+        for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active, &mut visuals.widgets.open] {
+            w.corner_radius = egui::CornerRadius::same(8);
+        }
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(209, 219, 233));
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(153, 187, 230));
         cc.egui_ctx.set_visuals(visuals);
         let saved=crate::prefs::RustPrefs::load_default();
         let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
@@ -123,7 +168,7 @@ impl PairingApp {
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())) }
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), show_settings: false, show_history: false }
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -295,6 +340,280 @@ impl PairingApp {
     }
 }
 
+impl PairingApp {
+    fn render_ui(&mut self, ui: &mut egui::Ui) {
+        ui.style_mut().spacing.button_padding = Vec2::new(14.0, 8.0);
+        ui.style_mut().spacing.item_spacing = Vec2::new(8.0, 8.0);
+        let running = self.running();
+        let can_send = self.node.as_ref().map(|n| n.peer_count() > 0).unwrap_or(false);
+        let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
+        let status_is_error = status.starts_with("认证未通过") || status.starts_with("启动失败") || status.starts_with("文件发送失败");
+
+        // ── 品牌头部：深色高对比，运行状态作为一眼可见的胶囊 ──
+        egui::Frame::new().fill(NAVY).corner_radius(22.0).inner_margin(20.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 52.0), egui::Sense::hover());
+                ui.painter().circle_filled(rect.center(), 26.0, Color32::from_rgb(37, 132, 255));
+                ui.painter().circle_stroke(rect.center(), 25.0, egui::Stroke::new(1.0, Color32::from_rgb(120, 180, 255)));
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(28.0), Color32::WHITE);
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("ErciLink").size(27.0).strong().color(Color32::WHITE));
+                    ui.label(RichText::new(format!("跨设备加密传输  ·  Rust 原生 v{VERSION}")).size(12.5).color(Color32::from_rgb(166, 194, 228)));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (pill_text, pill_fill) = if status_is_error {
+                        ("●  需要处理", Color32::from_rgb(122, 42, 52))
+                    } else if running { ("●  服务运行中", Color32::from_rgb(18, 92, 86)) } else { ("●  尚未连接", Color32::from_rgb(42, 70, 106)) };
+                    egui::Frame::new().fill(pill_fill).corner_radius(16.0).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
+                        ui.label(RichText::new(pill_text).size(12.5).strong().color(Color32::WHITE));
+                    });
+                });
+            });
+        });
+
+        ui.add_space(14.0);
+
+        // ── 连接卡片 ──
+        card(ui, |ui| {
+            section_header(ui, "连接手机", "同一 Wi-Fi，两端填写相同账号和密码即自动发现并双向认证。无需二维码或相机权限。");
+            ui.add_space(8.0);
+            ui.columns(2, |columns| {
+                columns[0].label(RichText::new("账号").size(12.5).strong().color(MUTED));
+                columns[0].add_enabled(!running, egui::TextEdit::singleline(&mut self.account).hint_text("例如：home@example").desired_width(f32::INFINITY));
+                columns[1].label(RichText::new("密码（至少 8 位，仅保留在内存）").size(12.5).strong().color(MUTED));
+                columns[1].add_enabled(!running, egui::TextEdit::singleline(&mut self.password).password(true).hint_text("不会保存到磁盘或日志").desired_width(f32::INFINITY));
+            });
+            if let Some(error) = &self.error {
+                ui.add_space(6.0);
+                egui::Frame::new().fill(Color32::from_rgb(255, 241, 242)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.label(RichText::new(format!("⚠  {error}")).size(13.0).color(DANGER));
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let label = if running { "停止自动配对" } else { "开始自动配对" };
+                let button = action_button(label, if running { SLATE } else { PRIMARY }, 200.0);
+                if ui.add(button).clicked() { if running { self.stop(); } else { self.start(); } }
+                ui.label(RichText::new(if running { "关闭窗口会驻留托盘，可在托盘菜单退出" } else { "只需一次输入，之后自动重连" }).size(12.0).color(MUTED));
+            });
+            ui.add_space(6.0);
+            let status_color = if status_is_error { DANGER } else if running { TEAL } else { MUTED };
+            egui::Frame::new().fill(Color32::from_rgb(246, 248, 252)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(if status_is_error { "!  当前状态" } else if running { "●  当前状态" } else { "○  当前状态" }).size(12.5).strong().color(status_color));
+                    ui.label(RichText::new(&status).size(13.0).color(INK));
+                });
+            });
+            ui.add_space(8.0);
+            if let Some(node) = self.node.as_ref() {
+                let peers = node.peers_snapshot();
+                if peers.is_empty() {
+                    ui.label(RichText::new("在线设备  ·  暂未发现，正在同一局域网寻找…").size(12.0).color(MUTED));
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("在线设备 {}", peers.len())).size(12.0).strong().color(TEAL));
+                        for p in peers.iter().take(6) {
+                            egui::Frame::new().fill(MINT).corner_radius(12.0).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
+                                ui.label(RichText::new(format!("● {}  ·  {}  ·  {}", p.name, p.platform, p.device_id.chars().take(8).collect::<String>())).size(12.0).color(TEAL_DARK));
+                            });
+                        }
+                    });
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("隐私：密码只用于本机 PBKDF2-HMAC-SHA256 派生，不上传、不写盘、不写日志；双向 HMAC 校验通过才视为已配对。").size(11.5).color(MUTED));
+        });
+
+        ui.add_space(14.0);
+
+        // ── 文字 / 剪贴板卡片 ──
+        card(ui, |ui| {
+            section_header(ui, "文字与剪贴板", "文字使用 AES-256-GCM 端到端加密；自动剪贴板仅同步非敏感纯文本。");
+            ui.add_space(6.0);
+            let mut auto_requested = self.clip_sync.enabled();
+            let auto_changed = ui.add_enabled(self.clipboard.is_some() && running, egui::Checkbox::new(&mut auto_requested, RichText::new("自动同步系统剪贴板（默认关闭）").size(13.0).color(INK))).changed();
+            if auto_changed {
+                let baseline = if auto_requested { self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) } else { None };
+                self.clip_sync.set_enabled(auto_requested, baseline.as_deref());
+                if let Ok(mut c) = self.clip_status.lock() { *c = if self.clip_sync.enabled() { "自动同步已开启：当前剪贴板仅作为基线，之后的纯文本才会发送".into() } else { "自动同步已关闭，仍可手动发送文字".into() }; }
+                self.persist_preferences();
+            }
+            ui.label(RichText::new(self.clip_status.lock().map(|s| s.clone()).unwrap_or_default()).size(12.0).color(MUTED));
+            ui.add_space(4.0);
+            ui.add_enabled(can_send, egui::TextEdit::multiline(&mut self.send_text).hint_text("输入要发送的文字；配对并有设备在线后即可加密发送").desired_rows(3).desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                let button = action_button("加密发送文字", TEAL, 160.0);
+                if ui.add_enabled(can_send, button).clicked() {
+                    if let Some(node) = self.node.as_ref() {
+                        match node.send_clipboard(&self.send_text) {
+                            Ok(_) => { self.send_text.clear(); }
+                            Err(e) => { if let Ok(mut c) = self.clip_status.lock() { *c = format!("发送失败：{e}"); } }
+                        }
+                    }
+                }
+                ui.label(RichText::new(if can_send { "发送给全部在线设备" } else { "等待设备在线后可用" }).size(12.0).color(MUTED));
+            });
+            if self.clipboard.is_none() { ui.label(RichText::new("当前环境无法打开系统剪贴板，仅支持窗口内文字收发。").size(12.0).color(WARN)); }
+            let incoming = self.received.lock().map(|s| s.clone()).unwrap_or_default();
+            if !incoming.is_empty() {
+                ui.add_space(4.0);
+                egui::Frame::new().fill(Color32::from_rgb(239, 246, 255)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.label(RichText::new("最近收到").size(11.5).strong().color(PRIMARY_DARK));
+                    ui.label(RichText::new(&incoming).size(13.0).color(INK));
+                });
+            }
+        });
+
+        ui.add_space(14.0);
+
+        // ── 文件传输卡片 ──
+        card(ui, |ui| {
+            section_header(ui, "文件传输", "默认并行发送到全部在线设备；每台独立 1 MiB 加密分块、SHA-256 校验，断线后从已确认偏移续传。");
+            ui.label(RichText::new(format!("保存到  {}", self.download_dir.trim())).size(11.5).color(MUTED));
+            ui.add_space(4.0);
+            ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("输入文件完整路径，或使用下方按钮 / 直接拖入窗口").desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                if ui.add(soft_button("选择文件…", 112.0, 40.0)).on_hover_text("打开 Windows 文件选择器，可按住 Ctrl 或 Shift 多选").clicked() {
+                    if let Some(paths) = rfd::FileDialog::new().set_title("选择要通过 ErciLink 加密发送的文件").pick_files() {
+                        if !paths.is_empty() { self.send_file = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("; "); self.queue_files(paths); }
+                    }
+                }
+                let button = action_button("加密发送文件", PRIMARY, 170.0);
+                if ui.add_enabled(can_send, button).clicked() {
+                    let paths = self.send_file.split(';').map(str::trim).filter(|s| !s.is_empty()).map(std::path::PathBuf::from).collect::<Vec<_>>();
+                    if paths.is_empty() { if let Ok(mut s) = self.status.lock() { *s = "请输入文件路径或拖入文件".into(); } } else { self.queue_files(paths); }
+                }
+                ui.label(RichText::new("后台传输，不阻塞窗口").size(12.0).color(MUTED));
+            });
+            let queued = self.outgoing.lock().map(|s| (s.active.clone(), s.progress, s.queue.len(), s.failed.len(), s.paused, s.sent)).unwrap_or((None, (0, 0), 0, 0, false, 0));
+            if let Some(active) = queued.0 {
+                ui.add_space(4.0);
+                egui::Frame::new().fill(MINT).corner_radius(12.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("正在发送  {}", active.file_name().unwrap_or_default().to_string_lossy())).size(13.0).strong().color(TEAL_DARK));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(compact_button("取消当前发送", Color32::from_rgb(253, 242, 242), DANGER)).clicked() {
+                                if let Some(n) = self.node.as_ref() { n.cancel_file_send(); }
+                                if let Ok(mut s) = self.status.lock() { *s = "正在取消当前文件发送…".into(); }
+                            }
+                        });
+                    });
+                    let (received, total) = queued.1; let fraction = if total > 0 { received as f32 / total as f32 } else { 0.0 };
+                    ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).show_percentage().fill(TEAL));
+                    ui.label(RichText::new(format!("{} / {}   ·   等待队列 {} 个   ·   本次已完成 {} 个", human_bytes(received), human_bytes(total), queued.2, queued.5)).size(11.5).color(TEAL_DARK));
+                });
+            } else if queued.2 > 0 && queued.4 {
+                ui.add_space(4.0);
+                egui::Frame::new().fill(Color32::from_rgb(255, 247, 232)).corner_radius(12.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.label(RichText::new(format!("发送已暂停 · {} 个文件等待继续", queued.2)).size(13.0).strong().color(WARN));
+                    ui.label(RichText::new("已确认分块保留，可用于续传；不会自动重新发送。").size(11.5).color(MUTED));
+                    if ui.add(compact_button(format!("继续发送等待的文件（{}）", queued.2), Color32::from_rgb(255, 243, 219), WARN)).clicked() { self.resume_waiting(); }
+                });
+            } else if queued.2 > 0 {
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("待发送队列：{} 个文件", queued.2)).size(12.0).color(MUTED));
+            }
+            if queued.3 > 0 {
+                ui.add_space(4.0);
+                egui::Frame::new().fill(Color32::from_rgb(255, 241, 242)).corner_radius(12.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{} 个文件发送失败", queued.3)).size(13.0).strong().color(DANGER));
+                        if ui.add(compact_button(format!("重试失败文件（{}）", queued.3), Color32::from_rgb(255, 228, 230), DANGER)).clicked() { self.retry_failed(); }
+                    });
+                });
+            }
+            let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+            if hovering {
+                ui.add_space(4.0);
+                egui::Frame::new().fill(Color32::from_rgb(232, 242, 255)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.label(RichText::new("松开鼠标即可加入加密发送队列").size(13.0).strong().color(PRIMARY_DARK));
+                });
+            }
+            if !self.pending_send.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("等待配对且有设备在线后发送：{}，共 {} 个文件", self.pending_send.first().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default(), self.pending_send.len())).size(12.0).color(PRIMARY_DARK));
+            }
+        });
+
+        ui.add_space(14.0);
+
+        // ── 高级设置默认折叠，保留全部原有控件与回调 ──
+        card(ui, |ui| {
+            if fold_row(ui, "设备与系统设置", self.show_settings) { self.show_settings = !self.show_settings; }
+            if self.show_settings { ui.add_space(6.0); ui.vertical(|ui| {
+                ui.label(RichText::new("仅在需要时展开；账号、密码与剪贴板正文不会写入配置文件。").size(12.0).color(MUTED));
+                ui.add_space(6.0);
+                ui.label(RichText::new("设备名称").size(12.0).strong().color(MUTED));
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 110.0).max(160.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.device_name).desired_width(width));
+                    if ui.add(soft_button("保存名称", 90.0, 34.0)).clicked() {
+                        self.device_name = crate::prefs::effective_device_name(&self.device_name); self.persist_preferences();
+                    }
+                });
+                ui.label(RichText::new("最多 64 字符；不改设备 ID 或账号密钥；停止并重新开始配对后生效。").size(11.5).color(MUTED));
+                ui.add_space(6.0);
+                ui.label(RichText::new("接收目录").size(12.0).strong().color(MUTED));
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 110.0).max(160.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.download_dir).desired_width(width));
+                    if ui.add(soft_button("保存目录", 90.0, 34.0)).clicked() { self.persist_preferences(); }
+                });
+                ui.label(RichText::new(format!("配置文件：{}", crate::prefs::default_path().display())).size(11.0).color(MUTED));
+                let mut save_history_switch = self.history_enabled.load(Ordering::SeqCst);
+                if ui.checkbox(&mut save_history_switch, RichText::new("保存加密事件历史（摘要与入站 ≤2KB 正文；关闭后不再写入）").size(12.5).color(INK)).changed() {
+                    self.history_enabled.store(save_history_switch, Ordering::SeqCst); self.persist_preferences();
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("资源管理器右键").size(12.0).strong().color(MUTED));
+                ui.horizontal(|ui| {
+                    if ui.add(soft_button("注册右键菜单", 132.0, 34.0)).on_hover_text("仅当前用户生效，不需要管理员权限").clicked() { self.context_note = match crate::context_menu::install() { Ok(m) => m, Err(e) => format!("注册失败：{e}") }; }
+                    if ui.add(soft_button("移除右键菜单", 132.0, 34.0)).clicked() { self.context_note = match crate::context_menu::uninstall() { Ok(m) => m, Err(e) => format!("移除失败：{e}") }; }
+                });
+                if !self.context_note.is_empty() { ui.label(RichText::new(&self.context_note).size(12.0).color(TEAL_DARK)); }
+                if !self.prefs_note.is_empty() { ui.label(RichText::new(&self.prefs_note).size(12.0).color(TEAL_DARK)); }
+            }); }
+        });
+
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            let history = self.history.lock().map(|h| h.clone()).unwrap_or_default();
+            if fold_row(ui, &format!("加密历史与运行记录  ·  {} 条", history.len()), self.show_history) { self.show_history = !self.show_history; }
+            if self.show_history { ui.add_space(6.0); ui.vertical(|ui| {
+                ui.label(RichText::new(format!("{}（整份文件 AES-256-GCM 加密，不写日志）", self.history_note)).size(11.5).color(MUTED));
+                if history.is_empty() {
+                    ui.label(RichText::new("还没有运行记录。成功配对后开始加密记录事件。").size(12.0).color(MUTED));
+                } else {
+                    let mut recall: Option<String> = None;
+                    egui::ScrollArea::vertical().max_height(210.0).stick_to_bottom(true).show(ui, |ui| {
+                        for r in history.iter() {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{:03}  [{}]  {}", r.seq, r.kind, r.summary)).size(12.0).color(MUTED));
+                                if r.payload.is_some() && ui.add(compact_button("复制到剪贴板", Color32::from_rgb(236, 245, 255), PRIMARY_DARK)).clicked() { recall = r.payload.clone(); }
+                            });
+                        }
+                    });
+                    if let Some(recalled) = recall {
+                        self.clip_sync.remember_recalled(&recalled);
+                        match self.clipboard.as_mut() {
+                            Some(c) => match c.set_text(recalled) { Ok(_) => if let Ok(mut s) = self.clip_status.lock() { *s = "已从加密历史恢复文字到本机剪贴板（已设基线，避免自动回传）".into(); }, Err(e) => if let Ok(mut s) = self.clip_status.lock() { *s = format!("历史文字写回系统剪贴板失败：{e}"); } },
+                            None => if let Ok(mut s) = self.clip_status.lock() { *s = "系统剪贴板初始化失败，无法恢复历史文字".into(); },
+                        }
+                    }
+                }
+            }); }
+        });
+
+        ui.add_space(16.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(format!("ErciLink Rust v{VERSION}  ·  本地优先  ·  AES-256-GCM 端到端加密")).size(11.5).color(MUTED));
+            ui.label(RichText::new("尚未对等：旧 Kotlin v1 互通 · 单设备多流加速 · MSI 自动升级").size(11.0).color(Color32::from_rgb(130, 143, 160)));
+        });
+        ui.add_space(8.0);
+    }
+}
+
 impl eframe::App for PairingApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_tray();
@@ -325,177 +644,8 @@ impl eframe::App for PairingApp {
             self.queue_files(dropped);
         }
         ctx.request_repaint_after(Duration::from_millis(300));
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // 内容较长（文件/设置/记录）时允许竖向滚动，小屏不裁掉底部操作。
-            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 13.0, Color32::from_rgb(10, 116, 232));
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(25.0), Color32::WHITE);
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("ErciLink · Rust 原生版").size(23.0).strong().color(Color32::from_rgb(20, 32, 51)));
-                    ui.label(RichText::new(format!("v{VERSION} · 账号密码自动配对")).size(13.0).color(Color32::from_rgb(85, 100, 120)));
-                });
-            });
-            ui.add_space(16.0);
-            egui::Frame::new().fill(Color32::WHITE).corner_radius(18.0).inner_margin(18.0).show(ui, |ui| {
-                ui.label(RichText::new("同一账号密码自动配对").size(18.0).strong().color(Color32::from_rgb(20, 32, 51)));
-                ui.add_space(5.0);
-                ui.label(RichText::new("同一 Wi-Fi 下的 Android 手机与这台 Windows 电脑填写相同账号、相同密码，即自动发现并完成双向身份校验。\n无需互联码或二维码，不需要相机权限。").size(13.5).color(Color32::from_rgb(85, 100, 120)));
-                ui.add_space(14.0);
-                ui.label(RichText::new("账号").size(13.0).strong());
-                ui.add_enabled(!self.running(), egui::TextEdit::singleline(&mut self.account).hint_text("例如：home@example").desired_width(f32::INFINITY));
-                ui.add_space(10.0);
-                ui.label(RichText::new("密码（至少8位，只保留在内存）").size(13.0).strong());
-                ui.add_enabled(!self.running(), egui::TextEdit::singleline(&mut self.password).password(true).hint_text("不会保存到磁盘或日志").desired_width(f32::INFINITY));
-                if let Some(e) = &self.error { ui.add_space(6.0); ui.label(RichText::new(e).color(Color32::from_rgb(192, 38, 27)).size(13.0)); }
-                ui.add_space(14.0);
-                let button = egui::Button::new(RichText::new(if self.running() { "停止自动配对" } else { "开始自动配对" }).size(16.0).strong().color(Color32::WHITE))
-                    .fill(if self.running() { Color32::from_rgb(85, 100, 120) } else { Color32::from_rgb(10, 116, 232) }).min_size(Vec2::new(180.0, 44.0));
-                if ui.add(button).clicked() { if self.running() { self.stop(); } else { self.start(); } }
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(RichText::new("当前状态").size(13.0).strong().color(Color32::from_rgb(85, 100, 120)));
-                ui.add_space(4.0);
-                let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
-                let color = if status.starts_with("认证未通过") || status.starts_with("启动失败") { Color32::from_rgb(192, 38, 27) } else if self.running() { Color32::from_rgb(8, 117, 108) } else { Color32::from_rgb(85, 100, 120) };
-                ui.label(RichText::new(status).size(15.0).color(color));
-                ui.add_space(8.0);
-                ui.label(RichText::new("安全：密码仅用于本机 PBKDF2-HMAC-SHA256 派生，不上传、不写盘、不写日志；服务端与客户端双向校验 HMAC 成功才视为已配对。").size(12.0).color(Color32::from_rgb(100, 112, 130)));
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(RichText::new("加密文字同步（AES-256-GCM）").size(15.0).strong().color(Color32::from_rgb(20, 32, 51)));
-                let mut auto_requested=self.clip_sync.enabled();
-                let auto_changed=ui.add_enabled(self.clipboard.is_some() && self.running(), egui::Checkbox::new(&mut auto_requested, "自动同步系统剪贴板（只同步纯文本，默认关闭；复制密码前请先关闭）")).changed();
-                if auto_changed {
-                    let baseline=if auto_requested {self.clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};
-                    self.clip_sync.set_enabled(auto_requested,baseline.as_deref());
-                    if let Ok(mut c)=self.clip_status.lock(){*c=if self.clip_sync.enabled() {"自动同步已开启：已记录当前剪贴板为基线，之后的新文字才发送".into()}else{"自动同步已关闭，仍可手动发送".into()};}
-                    self.persist_preferences();
-                }
-                ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(Color32::from_rgb(8,117,108)));
-                if let Some(node)=self.node.as_ref() {
-                    let peers=node.peers_snapshot();
-                    if peers.is_empty() { ui.label(RichText::new("在线已认证设备：暂无（仍在自动发现）").size(12.0).color(Color32::from_rgb(100,112,130))); }
-                    else { ui.label(RichText::new(format!("在线已认证设备（{}）",peers.len())).size(12.5).strong().color(Color32::from_rgb(20,32,51)));
-                        for p in peers.iter().take(6) { ui.label(RichText::new(format!("● {} · {} · ID {}",p.name,p.platform,p.device_id.chars().take(8).collect::<String>())).size(12.0).color(Color32::from_rgb(8,117,108))); }
-                    }
-                }
-                if self.clipboard.is_none() { ui.label(RichText::new("当前环境无法打开系统剪贴板，将只保留窗口内文字发送/接收。").size(12.0).color(Color32::from_rgb(153,91,0))); }
-                let can_send=self.node.as_ref().map(|n|n.peer_count()>0).unwrap_or(false);
-                ui.add_enabled(can_send, egui::TextEdit::multiline(&mut self.send_text).hint_text("先与另一台 Rust 端配对，再输入要加密发送的文字").desired_rows(2).desired_width(f32::INFINITY));
-                if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文字").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
-                    if let Some(n)=self.node.as_ref() {
-                        match n.send_clipboard(&self.send_text) {
-                            Ok(_)=>{ self.send_text.clear(); }
-                            Err(e)=>{ if let Ok(mut c)=self.clip_status.lock(){*c=format!("发送失败：{e}");} }
-                        }
-                    }
-                }
-                let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
-                if !incoming.is_empty() {
-                    ui.label(RichText::new(format!("收到的文字：{incoming}")).size(13.0).color(Color32::from_rgb(20,32,51)));
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(6.0);
-                ui.label(RichText::new("加密文件传输（1 MiB分块 / SHA-256校验）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
-                ui.label(RichText::new(format!("接收目录：{}（重名自动编号；断线保留已完成分块的隐藏临时文件，重发同一文件按已确认偏移续传，最终SHA-256校验）",self.download_dir.trim())).size(11.5).color(Color32::from_rgb(100,112,130)));
-                ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.send_file).hint_text("要发送文件的完整路径，也可直接把文件拖入窗口").desired_width(f32::INFINITY));
-                ui.horizontal(|ui| {
-                if ui.button("选择文件…").on_hover_text("打开Windows原生文件对话框，可按住Ctrl或Shift多选；选完直接后台加密发送").clicked() {
-                    if let Some(paths)=rfd::FileDialog::new().set_title("选择要通过 ErciLink 加密发送的文件").pick_files() {
-                        if !paths.is_empty() { self.send_file=paths.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("; "); self.queue_files(paths); }
-                    }
-                }
-                if ui.add_enabled(can_send, egui::Button::new(RichText::new("加密发送文件（后台不阻塞）").color(Color32::WHITE)).fill(Color32::from_rgb(8,117,108))).clicked() {
-                    let paths=self.send_file.split(';').map(str::trim).filter(|s|!s.is_empty()).map(std::path::PathBuf::from).collect::<Vec<_>>();
-                    if paths.is_empty(){if let Ok(mut s)=self.status.lock(){*s="请输入文件路径或拖入文件".into();}}
-                    else {self.queue_files(paths);}
-                }
-                });
-                let queued=self.outgoing.lock().map(|s|(s.active.clone(),s.progress,s.queue.len(),s.failed.len(),s.paused)).unwrap_or((None,(0,0),0,0,false));
-                if let Some(active)=queued.0 {
-                    let (received,total)=queued.1; let fraction=if total>0 {received as f32/total as f32}else{0.0};
-                    ui.label(RichText::new(format!("正在发送：{} · {} / {} · 等待队列 {} 个",active.file_name().unwrap_or_default().to_string_lossy(),human_bytes(received),human_bytes(total),queued.2)).size(12.5).color(Color32::from_rgb(8,117,108)));
-                    ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage());
-                    if ui.button("取消当前发送").clicked() { if let Some(n)=self.node.as_ref(){n.cancel_file_send();} if let Ok(mut s)=self.status.lock(){*s="正在取消当前文件发送…".into();} }
-                } else if queued.2>0 && queued.4 {
-                    ui.label(RichText::new(format!("发送已暂停：{} 个文件等待继续（保留已确认分块，可续传）",queued.2)).size(12.5).color(Color32::from_rgb(180,95,0)));
-                    if ui.button(format!("继续发送等待的文件（{}）",queued.2)).clicked(){self.resume_waiting();}
-                } else if queued.2>0 {
-                    ui.label(RichText::new(format!("待发送队列：{} 个文件",queued.2)).size(12.5).color(Color32::from_rgb(100,112,130)));
-                }
-                if queued.3>0 {
-                    ui.horizontal(|ui|{
-                        ui.label(RichText::new(format!("{} 个文件发送失败",queued.3)).size(12.5).color(Color32::from_rgb(192,38,27)));
-                        if ui.button(format!("重试失败文件（{}）",queued.3)).clicked(){self.retry_failed();}
-                    });
-                }
-                let hovering=ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-                if hovering { ui.label(RichText::new("松开鼠标即可加密发送拖入的文件").size(13.0).strong().color(Color32::from_rgb(8,117,108))); }
-                ui.add_space(10.0); ui.separator(); ui.add_space(6.0);
-                ui.label(RichText::new("本机设置（不保存账号、密码或剪贴板内容）").size(15.0).strong().color(Color32::from_rgb(20,32,51)));
-                ui.label(RichText::new(format!("配置文件：{}",crate::prefs::default_path().display())).size(11.5).color(Color32::from_rgb(100,112,130)));
-                ui.horizontal(|ui|{
-                    ui.label("接收目录");
-                    ui.add(egui::TextEdit::singleline(&mut self.download_dir).desired_width(330.0));
-                    if ui.button("保存目录").clicked(){ self.persist_preferences(); if !self.running(){ if let Ok(mut c)=self.clip_status.lock(){*c="接收目录已保存，下次开始自动配对时生效".into();} } }
-                });
-                ui.horizontal(|ui|{
-                    ui.label("设备名称");
-                    ui.add(egui::TextEdit::singleline(&mut self.device_name).desired_width(330.0));
-                    if ui.button("保存名称").clicked(){
-                        self.device_name=crate::prefs::effective_device_name(&self.device_name);
-                        self.persist_preferences();
-                        if !self.running(){if let Ok(mut c)=self.clip_status.lock(){*c="设备名称已保存；下次开始自动配对时向对端公布".into();}}
-                    }
-                });
-                ui.label("设备名称最多64字符；不改设备ID和账号密钥；正在运行时停止后重新开始生效。");
-                let mut save_history_switch=self.history_enabled.load(Ordering::SeqCst);
-                if ui.checkbox(&mut save_history_switch,"保存加密事件历史（摘要+入站≤2KB正文加密保存；关闭后不再写入新事件）").changed(){
-                    self.history_enabled.store(save_history_switch,Ordering::SeqCst); self.persist_preferences();
-                }
-                ui.horizontal(|ui|{
-                    if ui.button("注册资源管理器右键菜单").clicked(){ self.context_note=match crate::context_menu::install(){Ok(m)=>m,Err(e)=>format!("注册失败：{e}")}; }
-                    if ui.button("移除右键菜单").clicked(){ self.context_note=match crate::context_menu::uninstall(){Ok(m)=>m,Err(e)=>format!("移除失败：{e}")}; }
-                });
-                ui.label(RichText::new("仅当前用户生效，不要求管理员权限；只注册普通文件右键“发送到 ErciLink”。").size(11.5).color(Color32::from_rgb(100,112,130)));
-                if !self.context_note.is_empty(){ ui.label(RichText::new(&self.context_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
-                if !self.pending_send.is_empty(){
-                    ui.label(RichText::new(format!("等待配对且有设备在线后发送：{}，共 {} 个文件",self.pending_send.first().map(|p|p.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default(),self.pending_send.len())).size(12.5).color(Color32::from_rgb(0,102,214)));
-                }
-                if !self.prefs_note.is_empty(){ ui.label(RichText::new(&self.prefs_note).size(12.0).color(Color32::from_rgb(8,117,108))); }
-                ui.add_space(8.0);
-                let history=self.history.lock().map(|h|h.clone()).unwrap_or_default();
-                ui.label(RichText::new(format!("加密历史：{}（整份文件AES-256-GCM；摘要+最多2KB入站文字加密保存，不写日志）",self.history_note)).size(11.5).color(Color32::from_rgb(100,112,130)));
-                let mut recall:Option<String>=None;
-                egui::CollapsingHeader::new(format!("运行记录（{} 条，本机 AES-256-GCM 加密保存）",history.len())).default_open(false).show(ui,|ui|{
-                    if history.is_empty(){ui.label(RichText::new("还没有运行记录").size(12.0).color(Color32::from_rgb(100,112,130)));}
-                    egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).show(ui,|ui|{
-                        for r in history.iter(){
-                            ui.horizontal(|ui|{
-                                ui.label(RichText::new(format!("{:03} [{}] {}",r.seq,r.kind,r.summary)).size(12.0).color(Color32::from_rgb(70,82,100)));
-                                if r.payload.is_some() && ui.small_button("复制到剪贴板").clicked(){recall=r.payload.clone();}
-                            });
-                        }
-                    });
-                });
-                if let Some(recalled)=recall {
-                    self.clip_sync.remember_recalled(&recalled);
-                    match self.clipboard.as_mut(){Some(c)=>match c.set_text(recalled){Ok(_)=>if let Ok(mut s)=self.clip_status.lock(){*s="已从加密历史恢复文字到本机剪贴板（已设基线，避免自动回传给对方）".into();},Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("历史文字写回系统剪贴板失败：{e}");}},None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，无法恢复历史文字".into();}}
-                }
-            });
-            ui.add_space(14.0);
-            egui::Frame::new().fill(Color32::from_rgb(233, 238, 250)).corner_radius(14.0).inner_margin(14.0).show(ui, |ui| {
-                ui.label(RichText::new("Rust 迁移进度").size(14.0).strong().color(Color32::from_rgb(0, 102, 214)));
-                ui.label(RichText::new("● 当前Rust预览：账号密码自动配对、AES-256-GCM加密文字/系统剪贴板桥、加密文件传输/续传、多文件选择与拖放、单实例、托盘驻留、本机偏好、设备名称、历史开关与入站≤2KB文字加密回放\n○ 尚未对等：旧Kotlin v1协议互通、已发送正文/超长/文件历史回放、实际桌面点击端到端留档、安装器。旧Kotlin桌面端保留可用").size(12.5).color(Color32::from_rgb(65, 82, 108)));
-            });
-            }); // ScrollArea
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(18.0)).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui, |ui| { self.render_ui(ui); });
         });
     }
 }

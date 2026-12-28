@@ -257,7 +257,12 @@ impl AccountLinkNode {
                               if let Ok(port)=parts[6].parse::<u16>() { let host=from.ip().to_string(); if peers.lock().map(|p|p.contains_key(parts[3])).unwrap_or(false){continue;}
                                   let dial_event=event.clone(); let dial_peers=peers.clone(); let dial_key=key; let dial_account=account.clone(); let dial_me=me.clone(); let dial_name=name.clone(); let dial_platform=platform.clone(); let dial_tcp=tcp; let dial_running=running.clone(); let dial_writers=writers.clone(); let dial_download_dir=download_dir.clone(); let dial_acks=file_acks.clone();
                                   let _=dial_tcp;
-                                  thread::spawn(move || { let _=connect_client(&host, port, &dial_account, &dial_key, &dial_me, &dial_name, &dial_platform, &dial_running, &dial_peers, &dial_writers, dial_download_dir, dial_acks, &dial_event); });
+                                  thread::spawn(move || {
+                                      if let Err(e)=connect_client(&host, port, &dial_account, &dial_key, &dial_me, &dial_name, &dial_platform, &dial_running, &dial_peers, &dial_writers, dial_download_dir, dial_acks, &dial_event) {
+                                          // 仅上报错误类别/短原因，不泄露密钥或内容；失败后仍由周期公告继续重试。
+                                          (dial_event)(Event::Error(format!("发现设备后拨号未完成：{e}")));
+                                      }
+                                  });
                               }
                           }
                           Err(e) if e.kind()==std::io::ErrorKind::WouldBlock || e.kind()==std::io::ErrorKind::TimedOut => thread::sleep(Duration::from_millis(20)),
