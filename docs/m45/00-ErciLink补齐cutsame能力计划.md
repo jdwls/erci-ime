@@ -61,3 +61,5 @@
 
 - 真机 E2E（2027-01-01）：真实 Redmi 2510DRK44C / Android 17 / HyperOS V816 无线 ADB 测试；Gallery/Mi Browser/MI File Manager 普通分享实际到 Rust，HyperOS 后台剪贴板自动收发与回声抑制通过，熄屏 Dozing/Keyguard 期间收文字/1.23MB文件且摘要一致、写回剪贴板解锁后可粘贴。发现 Android17 16KB页原生库对齐警告；MIUI定制分享面板不展示直达设备行（快捷方式已登记）；敏感标记过滤未独立判定；未做Wi-Fi切换。详见 docs/m45/02-Xiaomi-HyperOS-真机E2E-验证记录.md，已恢复默认小米输入法/账号并清测试数据。
 - 凭据长期加密保存 v0.1.62：Rust桌面端账号密码整体以 Windows DPAPI（当前用户+应用熵）加密写入`protected_credentials`，不再明文/不清空运行中密码，重启自动解密恢复并启动配对。隔离LOCALAPPDATA真实release启动验收通过，配置JSON不含账号/密码；DPAPI unit tests覆盖密文往返、篡改拒绝、JSON无明文。Android端新增AccountSecretStore：Android Keystore不可导出AES-256密钥+AES-256-GCM，应用私有SharedPreferences只存密文，旧明文账号迁移后删除；打开页面/START_STICKY重建时恢复凭据并自动启动，密码框保留掩码。Android v0.1.62编译/双包/lint/core 13 tests通过，Keystore跨进程恢复尚未在真机复测（验收时手机已断开）。传输层保持原AES-256-GCM端到端加密，文件SHA-256校验；不改变协议。
+
+- 桌面 v0.1.63：无边框自绘关闭按钮直接隐藏到系统托盘，后台服务/传输队列/剪贴板继续；Alt+F4同样隐藏，托盘退出或系统托盘不可用时才退出。实测关闭后进程仍存活、窗口不可见；再次启动后同一PID恢复窗口。托盘图标改绿色主题。

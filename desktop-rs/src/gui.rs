@@ -86,7 +86,7 @@ fn make_tray() -> Option<TrayState> {
         let dx=x as i32-16; let dy=y as i32-16; let i=((y*32+x)*4) as usize;
         if dx*dx+dy*dy<=15*15 {
             let white=(x>=9&&x<=21&&(y>=9&&y<=12||y>=14&&y<=17||y>=19&&y<=22))||(x>=9&&x<=12&&y>=9&&y<=22);
-            if white {rgba[i..i+4].copy_from_slice(&[255,255,255,255]);} else {rgba[i..i+4].copy_from_slice(&[10,116,232,255]);}
+            if white {rgba[i..i+4].copy_from_slice(&[255,255,255,255]);} else {rgba[i..i+4].copy_from_slice(&[47,111,78,255]);}
         }
     }}
     let mut builder=TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("ErciLink Rust · 加密互联后台服务");
@@ -420,7 +420,17 @@ impl PairingApp {
             let close = titlebar_control(ui, TitlebarGlyph::Close);
             let minimize = titlebar_control(ui, TitlebarGlyph::Minimize);
             if minimize.clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
-            if close.on_hover_text("关闭窗口（后台配对继续，可从托盘恢复）").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+            if close.on_hover_text("关闭窗口并驻留系统托盘（后台配对与传输继续，可从托盘恢复）").clicked() {
+                if self.tray.is_some() {
+                    // 自绘关闭按钮直接隐藏窗口，不再依赖对系统 Close 请求的二次拦截；进程、后台节点、托盘图标和队列继续保留。
+                    if let Ok(mut s) = self.status.lock() { *s = "已隐藏到系统托盘 · 后台配对与传输继续运行，点击托盘图标可恢复窗口".into(); }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                } else {
+                    // 系统托盘创建失败时不能制造一个无法恢复的后台进程，按普通关闭退出并走 Drop 清理。
+                    self.allow_exit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
             ui.add_space(8.0);
             let (pill_text, pill_fill, pill_ink) = if status_is_error {
                 ("●  需要处理", Color32::from_rgb(255, 231, 226), DANGER)
@@ -710,9 +720,10 @@ impl eframe::App for PairingApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_tray();
         if ctx.input(|i| i.viewport().close_requested()) && self.tray.is_some() && !self.allow_exit {
-            // 点窗口X只隐藏到托盘，后台节点与剪贴板桥继续运行；真正退出由托盘菜单或Drop回收。
+            // Alt+F4/系统关闭请求也只隐藏到托盘，后台节点与剪贴板桥继续运行；真正退出由托盘菜单或Drop回收。
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            if let Ok(mut s) = self.status.lock() { *s = "已隐藏到系统托盘 · 后台配对与传输继续运行，点击托盘图标可恢复窗口".into(); }
         }
         if self.activation.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.show_window(ctx);
