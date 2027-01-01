@@ -32,6 +32,26 @@ fn soft_button(text: &str, min_width: f32, min_height: f32) -> egui::Button<'sta
 fn compact_button(text: impl Into<String>, fill: Color32, color: Color32) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).size(12.0).strong().color(color)).fill(fill).corner_radius(8.0).min_size(Vec2::new(0.0, 30.0))
 }
+#[derive(Clone, Copy)]
+enum TitlebarGlyph { Minimize, Close }
+/// 无边框窗口的自绘控制：不依赖系统标题栏字体，使用几何线条绘制最小化/关闭。
+fn titlebar_control(ui: &mut egui::Ui, glyph: TitlebarGlyph) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), egui::Sense::click());
+    let close = matches!(glyph, TitlebarGlyph::Close);
+    let hover = response.hovered();
+    let fill = if hover { if close { Color32::from_rgb(255, 229, 233) } else { Color32::from_rgb(226, 236, 250) } } else { Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.6, if close && hover { DANGER } else { Color32::from_rgb(78, 95, 119) });
+    match glyph {
+        TitlebarGlyph::Minimize => { ui.painter().line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)], stroke); }
+        TitlebarGlyph::Close => {
+            ui.painter().line_segment([c + Vec2::new(-4.5, -4.5), c + Vec2::new(4.5, 4.5)], stroke);
+            ui.painter().line_segment([c + Vec2::new(-4.5, 4.5), c + Vec2::new(4.5, -4.5)], stroke);
+        }
+    }
+    response
+}
 fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(18.0).inner_margin(18.0).show(ui, add_contents).inner
 }
@@ -92,8 +112,10 @@ pub fn run(activated: Arc<std::sync::atomic::AtomicBool>) -> eframe::Result<()> 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ErciLink · Rust")
-            .with_inner_size(Vec2::new(760.0, 860.0))
-            .with_min_inner_size(Vec2::new(600.0, 680.0)),
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_inner_size(Vec2::new(800.0, 880.0))
+            .with_min_inner_size(Vec2::new(680.0, 700.0)),
         ..Default::default()
     };
     eframe::run_native("ErciLink · Rust", options, Box::new(move |cc| Ok(Box::new(PairingApp::new(cc, activated)))))
@@ -241,6 +263,8 @@ impl PairingApp {
 
 impl PairingApp {
     fn show_window(&self, ctx:&egui::Context) {
+        // 无边框窗口也可能先被自绘按钮最小化；托盘/单实例唤起时同时恢复最小化状态。
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
@@ -340,6 +364,47 @@ impl PairingApp {
 }
 
 impl PairingApp {
+    /// 无边框窗口的自绘标题栏：整条区域可拖动，右上角为自绘窗口控制，状态与品牌合并展示。
+    fn render_titlebar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let running = self.running();
+        let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
+        let status_is_error = status.starts_with("认证未通过") || status.starts_with("启动失败") || status.starts_with("文件发送失败");
+        let width = ui.available_width();
+        let bar_size = Vec2::new(width, 88.0);
+        let rect = egui::Rect::from_min_size(ui.cursor().min, bar_size);
+        // 先登记整个头部的拖动区域；下方 allocate_ui 仅推进一次布局，后绘制的按钮位于上层优先接收点击。
+        let drag = ui.interact(rect, ui.id().with("borderless_titlebar_drag"), egui::Sense::click_and_drag());
+        if drag.drag_started() && !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, Color32::from_rgb(247, 250, 255));
+        painter.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, Color32::from_rgb(225, 233, 244)));
+        // 左侧品牌：蓝色圆形标志 + 名称 + 版本说明。
+        let logo = egui::Rect::from_center_size(egui::pos2(rect.left() + 48.0, rect.center().y), Vec2::new(50.0, 50.0));
+        painter.circle_filled(logo.center(), 25.0, PRIMARY);
+        painter.circle_stroke(logo.center(), 24.0, egui::Stroke::new(1.5, Color32::from_rgb(112, 168, 255)));
+        painter.text(logo.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(27.0), Color32::WHITE);
+        painter.text(rect.left_top() + Vec2::new(86.0, 19.0), egui::Align2::LEFT_TOP, "ErciLink", egui::FontId::proportional(27.0), INK);
+        painter.text(rect.left_top() + Vec2::new(87.0, 51.0), egui::Align2::LEFT_TOP, format!("跨设备加密传输  ·  Rust 原生 v{VERSION}"), egui::FontId::proportional(12.5), MUTED);
+        // 右侧自绘窗口控制与浅色状态胶囊。
+        ui.allocate_ui_with_layout(Vec2::new(width, 88.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(8.0);
+            let close = titlebar_control(ui, TitlebarGlyph::Close);
+            let minimize = titlebar_control(ui, TitlebarGlyph::Minimize);
+            if minimize.clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
+            if close.on_hover_text("关闭窗口（后台配对继续，可从托盘恢复）").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+            ui.add_space(8.0);
+            let (pill_text, pill_fill, pill_ink) = if status_is_error {
+                ("●  需要处理", Color32::from_rgb(255, 235, 237), DANGER)
+            } else if running { ("●  服务运行中", MINT, TEAL_DARK) } else { ("●  尚未连接", Color32::from_rgb(232, 240, 250), PRIMARY_DARK) };
+            // 固定高度胶囊，避免在 right_to_left 布局里被 Frame 拉伸成整条高底块。
+            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(110.0, 32.0), egui::Sense::hover());
+            ui.painter().rect_filled(pill_rect, 16.0, pill_fill);
+            ui.painter().text(pill_rect.center(), egui::Align2::CENTER_CENTER, pill_text, egui::FontId::proportional(12.5), pill_ink);
+        });
+    }
+
     fn render_ui(&mut self, ui: &mut egui::Ui) {
         ui.style_mut().spacing.button_padding = Vec2::new(14.0, 8.0);
         ui.style_mut().spacing.item_spacing = Vec2::new(8.0, 8.0);
@@ -347,31 +412,7 @@ impl PairingApp {
         let can_send = self.node.as_ref().map(|n| n.peer_count() > 0).unwrap_or(false);
         let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
         let status_is_error = status.starts_with("认证未通过") || status.starts_with("启动失败") || status.starts_with("文件发送失败");
-
-        // ── 品牌头部：与内容一致的浅色卡片，不使用深色大底框 ──
-        egui::Frame::new().fill(Color32::from_rgb(246, 250, 255)).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(22.0).inner_margin(20.0).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 52.0), egui::Sense::hover());
-                ui.painter().circle_filled(rect.center(), 26.0, Color32::from_rgb(23, 105, 224));
-                ui.painter().circle_stroke(rect.center(), 25.0, egui::Stroke::new(1.0, Color32::from_rgb(153, 192, 246)));
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(28.0), Color32::WHITE);
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("ErciLink").size(27.0).strong().color(INK));
-                    ui.label(RichText::new(format!("跨设备加密传输  ·  Rust 原生 v{VERSION}")).size(12.5).color(MUTED));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (pill_text, pill_fill, pill_ink) = if status_is_error {
-                        ("●  需要处理", Color32::from_rgb(255, 235, 237), DANGER)
-                    } else if running { ("●  服务运行中", MINT, TEAL_DARK) } else { ("●  尚未连接", Color32::from_rgb(232, 240, 250), PRIMARY_DARK) };
-                    egui::Frame::new().fill(pill_fill).corner_radius(16.0).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
-                        ui.label(RichText::new(pill_text).size(12.5).strong().color(pill_ink));
-                    });
-                });
-            });
-        });
-
-        ui.add_space(14.0);
+        ui.add_space(2.0);
 
         // ── 连接卡片 ──
         card(ui, |ui| {
@@ -643,8 +684,20 @@ impl eframe::App for PairingApp {
             self.queue_files(dropped);
         }
         ctx.request_repaint_after(Duration::from_millis(300));
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(18.0)).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui, |ui| { self.render_ui(ui); });
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(0))).show(ctx, |ui| {
+            self.render_titlebar(ctx, ui);
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 12)).show(ui, |ui| { self.render_ui(ui); });
+            });
+            // 无系统边框后提供右下角拖拽放大手柄，仍保留最小/默认窗口尺寸限制。
+            let grip = egui::Rect::from_min_size(ctx.screen_rect().right_bottom() - Vec2::new(22.0, 22.0), Vec2::new(22.0, 22.0));
+            let resize = ui.interact(grip, ui.id().with("borderless_resize_grip"), egui::Sense::drag());
+            if resize.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast)); }
+            let stroke = egui::Stroke::new(1.4, Color32::from_rgb(145, 164, 190));
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("borderless_resize_grip_art")));
+            for d in [5.0_f32, 10.0, 15.0] {
+                p.line_segment([grip.right_bottom() - Vec2::new(d, 0.0), grip.right_bottom() - Vec2::new(0.0, d)], stroke);
+            }
         });
     }
 }
