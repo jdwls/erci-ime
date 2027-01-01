@@ -77,6 +77,17 @@
     <string name="settings_context_model_ready">上下文模型已安装：%1$s MB / 80MB上限 · 打字与语音终句共用同一只读文件</string>
     <string name="settings_context_model_missing">上下文模型未安装，基础拼音与语音仍可使用；模型上限80MB，不随APK重复打包</string>
     <string name="settings_context_model_note">这是本地n-gram语言打分模型，不是生成式大模型。只重排已有候选及保守修正同音单字，不联网；个人学习数据另存加密小库。</string>
+    <string name="settings_context_import">导入模型文件（.erng 或压缩包）</string>
+    <string name="settings_context_remove">移除上下文模型</string>
+    <string name="settings_context_clear_personal">清除个人搭配与拼音偏好</string>
+    <string name="settings_context_import_ok">导入成功：%1$s MB，SHA-256 %2$s…；请重启输入法/应用后生效</string>
+    <string name="settings_context_import_failed">导入失败：%1$s；原模型未改动</string>
+    <string name="settings_context_remove_title">移除上下文模型？</string>
+    <string name="settings_context_remove_msg">将删除本机80MB上下文模型；基础拼音候选和语音听写不受影响，个人小统计可另行清除。</string>
+    <string name="settings_context_removed">上下文模型已移除</string>
+    <string name="settings_context_clear_title">清除个人搭配与拼音偏好？</string>
+    <string name="settings_context_clear_msg">将清空仅存本机的搭配和逐拼音选择统计，不会删除通用80MB模型或个人词典。</string>
+    <string name="settings_context_cleared">个人搭配与拼音偏好已清除</string>
     <string name="settings_voice_model_fallback_note">旧模型回退：Paraformer-zh · int8 ORT（FunASR），仅在内部回退开关启用时使用；当前未作为默认引擎。</string>
     <string name="settings_voice_model_title">Paraformer-zh · int8 ORT（FunASR）</string>
     <string name="settings_voice_model_entry_desc">查看本地语音模型、大小与运行状态</string>

@@ -1,7 +1,9 @@
 package com.erci.ime.ui.settings
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.net.Uri
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -30,6 +32,8 @@ import com.erci.engine.Lexicon
 import com.erci.ime.R
 import com.erci.ime.ai.AiSettings
 import com.erci.ime.feedback.Haptics
+import com.erci.ime.ui.voice.ContextModelManager
+import com.erci.ime.ui.voice.PersonalContextStore
 import com.erci.ime.ui.theme.ThemeMode
 import com.erci.ime.ui.theme.ThemePalette
 import com.erci.ime.ui.theme.ThemeRepository
@@ -804,10 +808,16 @@ class SettingsActivity : Activity() {
         return card
     }
 
-    /** v0.1.69：显示可选的共享只读80MB上下文n-gram状态；不在此下载，不读取用户正文。 */
+    /** v0.1.69：显示可选的共享只读80MB上下文n-gram状态；支持系统文件选择器导入、移除和清个人统计。 */
     private fun buildContextModelCard(palette: ThemePalette): View {
-        val file = File(filesDir, "models/context/context-zh.erng")
-        val ready = file.isFile && file.length() in 1..80_000_000L
+        val file = ContextModelManager.modelFile(this)
+        val ready = file.isFile && file.length() in 1..ContextModelManager.MAX_BYTES
+        fun actionButton(label: String, background: Int, ink: Int, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label; textSize = 14f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD; setTextColor(ink)
+            this.background = solidBackground(background, 12f)
+            setPadding(dp(12f).toInt(), dp(11f).toInt(), dp(12f).toInt(), dp(11f).toInt())
+            isClickable = true; isFocusable = true; setOnClickListener { onClick() }
+        }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = solidBackground(palette.panelCard, 14f)
@@ -825,7 +835,46 @@ class SettingsActivity : Activity() {
                 text = getString(R.string.settings_context_model_note); textSize = 12f; setTextColor(palette.panelSecondary)
                 setPadding(0, dp(7f).toInt(), 0, 0); setLineSpacing(0f, 1.15f)
             })
+            addView(actionButton(getString(R.string.settings_context_import), palette.primaryButtonBg, palette.primaryButtonText) {
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), CONTEXT_IMPORT_REQUEST)
+                } catch (e: ActivityNotFoundException) { Toast.makeText(this@SettingsActivity, "系统文件选择器不可用", Toast.LENGTH_SHORT).show() }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f).toInt() })
+            if (ready) addView(actionButton(getString(R.string.settings_context_remove), palette.panelPressed, palette.danger) {
+                AlertDialog.Builder(this@SettingsActivity).setTitle(R.string.settings_context_remove_title).setMessage(R.string.settings_context_remove_msg)
+                    .setNegativeButton("取消", null).setPositiveButton("移除") { _, _ ->
+                        if (ContextModelManager.remove(this@SettingsActivity)) { Toast.makeText(this@SettingsActivity, R.string.settings_context_removed, Toast.LENGTH_SHORT).show(); recreate() }
+                        else Toast.makeText(this@SettingsActivity, "移除失败，文件可能被占用", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7f).toInt() })
+            addView(actionButton(getString(R.string.settings_context_clear_personal), palette.panelPressed, palette.panelText) {
+                AlertDialog.Builder(this@SettingsActivity).setTitle(R.string.settings_context_clear_title).setMessage(R.string.settings_context_clear_msg)
+                    .setNegativeButton("取消", null).setPositiveButton("清除") { _, _ ->
+                        PersonalContextStore.clear(this@SettingsActivity); Toast.makeText(this@SettingsActivity, R.string.settings_context_cleared, Toast.LENGTH_SHORT).show()
+                    }.show()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7f).toInt() })
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != CONTEXT_IMPORT_REQUEST || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        Toast.makeText(this, "正在校验上下文模型（≤80MB）…", Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = ContextModelManager.import(applicationContext, uri)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                when (result) {
+                    is ContextModelManager.ImportResult.Ok -> {
+                        val detail = result.imported.sha256.take(16).uppercase(Locale.US)
+                        Toast.makeText(this, getString(R.string.settings_context_import_ok, String.format(Locale.US, "%.1f", result.imported.bytes / 1_000_000.0), detail), Toast.LENGTH_LONG).show()
+                        recreate()
+                    }
+                    is ContextModelManager.ImportResult.Failed -> Toast.makeText(this, getString(R.string.settings_context_import_failed, result.reason), Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "erci-context-model-import").start()
     }
 
     /** 自定义模型配置：仅保存地址/模型名/可选密钥。不在此处发请求、不显示密钥明文。 */
@@ -1062,6 +1111,7 @@ class SettingsActivity : Activity() {
         const val PAGE_VOICE = "voice"
         const val PAGE_AI = "ai"
         const val FALLBACK_VERSION = "0.1.69"
+        const val CONTEXT_IMPORT_REQUEST = 0x4691
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null
         var lexiconPreviewLoading: Boolean = false

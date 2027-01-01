@@ -39,7 +39,11 @@ class LexiconProvider(context: Context) {
     @Volatile
     private var contextNgram: ContextNgramModel? = null
 
-    fun contextScorer(): ContextLanguageScorer? = contextNgram
+    fun contextScorer(): ContextLanguageScorer? {
+        val selected = contextNgram ?: return null
+        // 移除此可选文件应立即停用重排；替换新模型需重启输入法进程才会重新mmap。
+        return selected.takeIf { File(appContext.filesDir, CONTEXT_MODEL_RELATIVE_PATH).isFile }
+    }
 
     /** M18 词语联想：词前缀→后续候选；与词库一起后台加载。 */
     @Volatile

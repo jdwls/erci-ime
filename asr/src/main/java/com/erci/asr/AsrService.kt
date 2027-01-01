@@ -593,7 +593,8 @@ class AsrService : Service() {
             when (event) {
                 is TinyEvent.Commit -> {
                     // 外部n-gram只在原生冻结的终句生效；partial从未经过这里，不增加实时字幕延迟。
-                    val rescored = contextRescorer?.rescore(event.words.map { it.text })
+                    val rescoreActive = java.io.File(filesDir, "models/context/context-zh.erng").isFile
+                    val rescored = if (rescoreActive) contextRescorer?.rescore(event.words.map { it.text }) else null
                     val finalWords = if (rescored != null && rescored.changes.isNotEmpty()) {
                         val replacements = rescored.changes.associate { it.index to it.to }
                         event.words.mapIndexed { index, word -> replacements[index]?.let { word.copy(text = it) } ?: word }
