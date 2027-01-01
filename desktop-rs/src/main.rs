@@ -1,3 +1,6 @@
+// Release 构建使用 Windows GUI 子系统：普通启动只显示应用窗口，不再附带黑色控制台窗口。
+// 带参数的命令行模式会在 main 开头附加到调用方控制台，保留 --version/--self-check/菜单安装等输出。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use erci_link_desktop::account::{Event, AccountLinkNode, Credentials, ACCOUNT_LINK_TCP_PORT, ACCOUNT_LINK_UDP_PORT};
 use std::io::Read;
 use std::net::SocketAddr;
@@ -8,6 +11,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(all(windows, not(debug_assertions)))]
+    if !args.is_empty() {
+        // ATTACH_PARENT_PROCESS：从终端、安装脚本或资源管理器菜单调用 CLI 时复用父控制台；失败不创建新黑窗。
+        #[link(name = "kernel32")]
+        extern "system" { fn AttachConsole(process_id: u32) -> i32; }
+        unsafe { let _ = AttachConsole(u32::MAX); }
+    }
     if args.iter().any(|a| a == "--version") { println!("ErciLink Rust {VERSION}"); return; }
     if args.iter().any(|a| a == "--install-context-menu") {
         match erci_link_desktop::context_menu::install() { Ok(message) => println!("{message}"), Err(error) => { eprintln!("{error}"); std::process::exit(1); } }
@@ -41,7 +51,7 @@ fn main() {
         { eprintln!("--send 仅支持 Windows"); std::process::exit(2); }
     }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack cancel-and-retry=rust-single-worker-gui file-broadcast=parallel-all-online-peers os-clipboard-auto=optional-windows single-instance=windows tray-close=hide tray-native-wake=windows drag-drop-files=windows file-picker=native-multi gui-history=encrypted-events-and-inbound-text-recall context-menu=optional-hkcu-send-files legacy-v1=not-migrated");
+        println!("ErciLink Rust {VERSION} account-core=ready gui=built native-window account-pair encrypted-clipboard-text encrypted-file-chunks-sha256 resume=rust-chunk-ack cancel-and-retry=rust-single-worker-gui file-broadcast=parallel-all-online-peers subsystem=windows-gui os-clipboard-auto=optional-windows single-instance=windows tray-close=hide tray-native-wake=windows drag-drop-files=windows file-picker=native-multi gui-history=encrypted-events-and-inbound-text-recall context-menu=optional-hkcu-send-files legacy-v1=not-migrated");
         return;
     }
     if args.first().map(String::as_str) != Some("--account-pair") {
