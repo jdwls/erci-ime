@@ -69,3 +69,5 @@
 - Android v0.1.64：补修设置首页及词汇/语音/AI二级页共用 ScrollView 根布局的 WindowInsets 安全区。真机 Redmi Android17/HyperOS 实装 v0.1.64 验证：返回箭头 bounds 由[48,18][192,150]变为[48,162][192,294]，标题由[204,48][1108,119]变为[204,192][1108,263]；状态栏/挖孔和底部手势条均无重叠。真机截图 docs/m45/assets/android-v0.1.64-home-insets.png。双包构建/lint通过。
 
 - Android v0.1.65：全量审计 Activity 后新增共享 SystemBarInsets.applySystemBarInsets，模糊拼音页与记忆管理页独立根布局也应用状态栏/挖孔/导航栏安全区；设置首页改走同一 helper。真机 v0.1.65 验证：模糊拼音返回键[54,195][186,327]、标题[186,219][970,303]；记忆管理返回键[54,174][186,306]、标题[186,198][970,282]，两页均避开顶部挖孔和底部手势条。截图 docs/m45/assets/android-v0.1.65-fuzzy-insets.png 与 android-v0.1.65-memory-insets.png。双包/lint通过。
+
+- Android v0.1.66：语音识别启动优化。离线 Paraformer 模型空闲保活由30秒延长到10分钟；键盘可见约1.2秒后后台调用 VoiceController.warmUp()/AsrService.prepare() 预热，仅加载不录音、不弹层、不越过安全输入限制；真实点麦克风时若仍在加载，startListening排队在prepare之后。键盘隐藏或 onTrimMemory >= RUNNING_LOW 且无录音时释放模型；识别线程按CPU动态2..4。双包/lint通过（0 errors/86 warnings）。未做真机前后耗时测量，不宣称具体加速倍数。

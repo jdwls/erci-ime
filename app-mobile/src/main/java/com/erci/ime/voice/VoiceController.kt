@@ -59,6 +59,7 @@ class VoiceController(
     private var bound = false
     private var released = false
     private var pendingStart = false
+    private var warmRequested = false
     private var secure = false
 
     private val connection = object : ServiceConnection {
@@ -76,6 +77,11 @@ class VoiceController(
                 setState(State.LOADING, null)
             } else {
                 notifyState(State.READY, null)
+                // 后台预热：只绑定并让 :asr 提前加载模型，不申请麦克风、不启动录音、不弹语音浮层。
+                if (warmRequested) {
+                    runCatching { service?.prepare() }
+                        .onFailure { Log.w(TAG, "warm prepare on connect failed (${it.javaClass.simpleName})") }
+                }
             }
         }
 
@@ -106,6 +112,22 @@ class VoiceController(
             listener.onServiceRestarting()
         }
         return true
+    }
+
+    /**
+     * 键盘可见后的后台预热：绑定 :asr 并调用幂等 prepare() 提前载入模型。
+     * 不触碰 AudioRecord、不改变前端状态、不要求当前处于安全输入页；失败时静默，真正点麦克风仍会重试并显示错误。
+     */
+    fun warmUp() {
+        if (releaseGuard() || secure || !hasPermission()) return
+        if (service != null && runCatching { service?.state }.getOrNull() == IAsrService.STATE_LISTENING) return
+        warmRequested = true
+        if (!connect()) return
+        val svc = service ?: return // 连接后由 onServiceConnected 发起 prepare
+        val svcState = runCatching { svc.state }.getOrDefault(IAsrService.STATE_IDLE)
+        if (svcState == IAsrService.STATE_IDLE || svcState == IAsrService.STATE_ERROR) {
+            runCatching { svc.prepare() }.onFailure { Log.w(TAG, "warm prepare failed (${it.javaClass.simpleName})") }
+        }
     }
 
     /** 竞态兜底：绑定成功但 onServiceConnected 尚未到达时，先请求 start，连接后补发。 */
@@ -175,6 +197,7 @@ class VoiceController(
     fun release() {
         released = true
         pendingStart = false
+        warmRequested = false
         runCatching { service?.cancel() }
         service = null
         if (bound) {

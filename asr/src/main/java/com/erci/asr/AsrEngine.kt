@@ -83,7 +83,7 @@ class AsrEngine private constructor(
                             // M28：FunASR Paraformer-large（中文为主）非自回归离线识别。
                             paraformer = OfflineParaformerModelConfig(model = modelPath.absolutePath),
                             tokens = tokensPath.absolutePath,
-                            numThreads = 2,
+                            numThreads = AsrConfig.decodeThreads(),
                             provider = "cpu",
                         ),
                     ),

@@ -138,6 +138,20 @@ class AsrService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
+    /** 系统真正需要内存或输入法窗口已隐藏时再释放大模型，避免无谓的每次冷加载；录音中绝不打断。 */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        try {
+            commandExecutor.execute {
+                if (stateAtomic.get() == IAsrService.STATE_READY && session == null) {
+                    releaseInternal("memory_trim_" + level)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
     override fun onDestroy() {
         idleHandler.removeCallbacks(idleRelease)
         try {

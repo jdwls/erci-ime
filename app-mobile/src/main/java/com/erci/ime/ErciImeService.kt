@@ -88,6 +88,11 @@ class ErciImeService : InputMethodService() {
 
     private val themeListener = ThemeRepository.Listener { next -> applyRootPalette(next) }
 
+    /** 键盘显示后延迟后台预热 :asr 模型；只加载，不录音、不触碰宿主输入、不改变安全域限制。 */
+    private val warmVoiceRunnable = Runnable {
+        if (!secureInput && isInputViewShown) voiceController?.warmUp()
+    }
+
     /** 转写完成后的短暂停留：让用户看清“已转成文字”，随后自动收起；新会话会先取消它。 */
     private val hideVoiceAfterResult = Runnable {
         if (!voiceHoldActive && voiceController?.state == VoiceController.State.READY) hideVoiceOverlay()
@@ -666,6 +671,11 @@ class ErciImeService : InputMethodService() {
         dismissAiPanel()
         keyboardView?.cancelHomeHandwriting()
         endVoiceSession()
+        // 先让键盘首帧与正常按键就绪，约1.2秒后在后台进程预热离线模型；点麦克风时若仍在加载，startListening会排在prepare之后无缝开录。
+        mainHandler.removeCallbacks(warmVoiceRunnable)
+        if (!secure && voiceController?.hasPermission() == true) {
+            mainHandler.postDelayed(warmVoiceRunnable, VOICE_WARMUP_DELAY_MS)
+        }
         // IME_FLAG_NO_PERSONALIZED_LEARNING 由宿主设置，输入法无法写回；
         // 本实现没有学习模块，安全域只是把“不联想/不候选/不碰剪贴板”全部落到位。
         keyboardView?.editToolbar?.setPanelEntriesEnabled(!secure)
@@ -707,11 +717,13 @@ class ErciImeService : InputMethodService() {
 
     /** 按 Home、切换应用或锁屏导致输入法窗口不可见时，结束本次全屏手写并恢复普通输入视图状态。 */
     override fun onWindowHidden() {
+        mainHandler.removeCallbacks(warmVoiceRunnable)
         exitFullscreenHandwriting(refreshWindow = false)
         super.onWindowHidden()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        mainHandler.removeCallbacks(warmVoiceRunnable)
         exitFullscreenHandwriting()
         dismissAiPanel()
         memoryAssistant?.onFinish()
@@ -731,6 +743,7 @@ class ErciImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(warmVoiceRunnable)
         if (debugInstanceForTesting === this) debugInstanceForTesting = null
         exitFullscreenHandwriting(refreshWindow = false)
         ThemeRepository.removeListener(themeListener)
@@ -824,6 +837,7 @@ class ErciImeService : InputMethodService() {
         overlay.newSession()
         positionVoiceOverlay()
         overlay.showPreparing()
+        mainHandler.removeCallbacks(warmVoiceRunnable)
         voice.start()
     }
 
@@ -872,6 +886,7 @@ class ErciImeService : InputMethodService() {
                 overlay.newSession()
                 positionVoiceOverlay()
                 overlay.showPreparing()
+                mainHandler.removeCallbacks(warmVoiceRunnable)
                 voice.start()
             }
         }
@@ -1040,6 +1055,9 @@ class ErciImeService : InputMethodService() {
         const val KEYBOARD_BODY_HEIGHT_DP = 224
 
         const val RESULT_HIDE_MS = 700L
+
+        /** 键盘首帧与候选就绪后再预热模型，避免在打开键盘的第一瞬间抢 CPU/磁盘。 */
+        private const val VOICE_WARMUP_DELAY_MS = 1_200L
 
         /** M9 柔光玻璃板上缘圆角。 */
         const val GLASS_CORNER_RADIUS_DP = 26

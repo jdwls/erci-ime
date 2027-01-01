@@ -5,7 +5,7 @@ import com.erci.asr.IAsrCallback;
 /**
  * :asr 进程的语音识别服务（M3）。
  *
- * 进程内约定：模型只在 :asr 加载，主进程 PSS 不因 ASR 上涨；空闲 30s 由服务自行释放。
+ * 进程内约定：模型只在 :asr 加载，主进程 PSS 不因 ASR 上涨；空闲保活 10 分钟，窗口隐藏或系统内存紧张时提前释放，下次键盘可见再后台预热。
  * 音频链路：本服务内 AudioRecord 16kHz/mono/PCM16 → Silero VAD 分段 → FunASR Paraformer-zh int8（ORT）解码。
  * 每个 VAD 段结束后回调一次 onFinal（分段说完即上屏，非逐字流式）。
  */

@@ -971,7 +971,7 @@ class SettingsActivity : Activity() {
         const val PAGE_LEXICON = "lexicon"
         const val PAGE_VOICE = "voice"
         const val PAGE_AI = "ai"
-        const val FALLBACK_VERSION = "0.1.65"
+        const val FALLBACK_VERSION = "0.1.66"
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null
         var lexiconPreviewLoading: Boolean = false

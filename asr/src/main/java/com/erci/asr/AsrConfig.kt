@@ -31,8 +31,11 @@ object AsrConfig {
     const val VAD_ASSET = "silero_vad.ort"
     const val VAD_BYTES = 1_921_816L
 
-    // 空闲 30s 释放模型与录音。
-    const val IDLE_RELEASE_MS = 30_000L
+    // 空闲保活 10 分钟：离线 Paraformer 约 238MB，30 秒就卸载会导致隔一会儿使用就重新冷加载。
+    // 键盘隐藏/系统内存紧张仍会提前释放，下次键盘显示后再后台预热。
+    const val IDLE_RELEASE_MS = 10 * 60_000L
+    // 识别线程按 CPU 动态取 2..4；现代多核手机加载/解码更快，低核设备保持保守。
+    fun decodeThreads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
 
     // 前台服务通知。
     const val CHANNEL_ID = "erci_voice"
