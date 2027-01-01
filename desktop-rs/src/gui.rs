@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WINDOW_TITLE: &str = "ErciLink · Rust";
 // cutsame 风格：Material 绿色种子 #2F6F4E，近白 surface + 浅绿灰卡片 + 低对比描边。
-const BG: Color32 = Color32::from_rgb(250, 252, 249);
+const BG: Color32 = Color32::WHITE;
 const CARD: Color32 = Color32::from_rgb(241, 248, 243);
 const INK: Color32 = Color32::from_rgb(25, 32, 28);
 const MUTED: Color32 = Color32::from_rgb(93, 108, 98);

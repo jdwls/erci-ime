@@ -1,4 +1,6 @@
-# ErciLink Desktop — Rust 迁移版 0.1.59
+# ErciLink Desktop — Rust 迁移版 0.1.60
+
+> **v0.1.60 纯白背景修订**：窗口主背景与无边框标题栏改为纯白 `#FFFFFF`（实际客户区像素验证为 RGB 255,255,255），保留 cutsame 风格的浅绿圆角卡片、绿色主按钮、紧凑标题栏和本机状态卡。客户区截图 `docs/m45/assets/desktop-ui-v0.1.60-white.png`。功能、协议与安装脚本未变。
 
 > **v0.1.59 模仿 cutsame 的绿色界面**：参考 cutsame 的 Material 绿色种子 `#2F6F4E`、近白背景、浅绿灰圆角卡片、绿色主按钮与低对比描边；标题栏缩为 52 点精简无边框样式（小号绿色 E 标、ErciLink 与版本、紧凑状态胶囊、最小化/关闭）；正文顶部新增 cutsame 风格本机状态卡，显示设备名、运行状态与加密通道。保留原有所有配对、剪贴板、文件发送/取消/重试、设置与加密历史功能。客户区截图 `docs/m45/assets/desktop-ui-v0.1.59-cutsame.png`。
 
