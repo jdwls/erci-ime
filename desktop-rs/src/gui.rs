@@ -11,7 +11,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WINDOW_TITLE: &str = "ErciLink · Rust";
 // cutsame 风格：Material 绿色种子 #2F6F4E，近白 surface + 浅绿灰卡片 + 低对比描边。
 const BG: Color32 = Color32::WHITE;
-const CARD: Color32 = Color32::from_rgb(241, 248, 243);
+const CARD: Color32 = Color32::WHITE;
 const INK: Color32 = Color32::from_rgb(25, 32, 28);
 const MUTED: Color32 = Color32::from_rgb(93, 108, 98);
 const BORDER: Color32 = Color32::from_rgb(216, 229, 220);
@@ -55,10 +55,11 @@ fn titlebar_control(ui: &mut egui::Ui, glyph: TitlebarGlyph) -> egui::Response {
 }
 fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(14.0).inner_margin(18.0).show(ui, add_contents).inner
+
 }
 fn fold_row(ui: &mut egui::Ui, title: &str, open: bool) -> bool {
     let text = format!("{}  ·  {}", title, if open { "点击收起" } else { "点击展开" });
-    ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(text).size(14.0).strong().color(INK)).fill(Color32::from_rgb(239, 246, 240)).corner_radius(10.0)).clicked()
+    ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(text).size(14.0).strong().color(INK)).fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(10.0)).clicked()
 }
 fn section_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(RichText::new(title).size(18.0).strong().color(INK));
@@ -168,15 +169,15 @@ impl PairingApp {
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = BG;
         visuals.window_fill = BG;
-        visuals.faint_bg_color = Color32::from_rgb(244, 249, 244);
+        visuals.faint_bg_color = Color32::WHITE;
         visuals.selection.bg_fill = Color32::from_rgb(196, 231, 205);
         visuals.selection.stroke = egui::Stroke::new(1.0, PRIMARY);
         visuals.hyperlink_color = PRIMARY;
-        visuals.extreme_bg_color = Color32::from_rgb(245, 249, 245);
+        visuals.extreme_bg_color = Color32::WHITE;
         for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active, &mut visuals.widgets.open] {
             w.corner_radius = egui::CornerRadius::same(9);
-            w.bg_fill = Color32::from_rgb(242, 248, 243);
-            w.weak_bg_fill = Color32::from_rgb(242, 248, 243);
+            w.bg_fill = Color32::WHITE;
+            w.weak_bg_fill = Color32::WHITE;
         }
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(227, 240, 229);
         visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(227, 240, 229);
@@ -472,7 +473,7 @@ impl PairingApp {
             });
             ui.add_space(6.0);
             let status_color = if status_is_error { DANGER } else if running { TEAL } else { MUTED };
-            egui::Frame::new().fill(Color32::from_rgb(233, 243, 235)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+            egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(if status_is_error { "!  当前状态" } else if running { "●  当前状态" } else { "○  当前状态" }).size(12.5).strong().color(status_color));
                     ui.label(RichText::new(&status).size(13.0).color(INK));
@@ -531,7 +532,7 @@ impl PairingApp {
             let incoming = self.received.lock().map(|s| s.clone()).unwrap_or_default();
             if !incoming.is_empty() {
                 ui.add_space(4.0);
-                egui::Frame::new().fill(Color32::from_rgb(228, 242, 231)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                     ui.label(RichText::new("最近收到").size(11.5).strong().color(PRIMARY_DARK));
                     ui.label(RichText::new(&incoming).size(13.0).color(INK));
                 });
@@ -599,7 +600,7 @@ impl PairingApp {
             let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
             if hovering {
                 ui.add_space(4.0);
-                egui::Frame::new().fill(Color32::from_rgb(222, 240, 226)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                     ui.label(RichText::new("松开鼠标即可加入加密发送队列").size(13.0).strong().color(PRIMARY_DARK));
                 });
             }
@@ -663,7 +664,7 @@ impl PairingApp {
                         for r in history.iter() {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(format!("{:03}  [{}]  {}", r.seq, r.kind, r.summary)).size(12.0).color(MUTED));
-                                if r.payload.is_some() && ui.add(compact_button("复制到剪贴板", Color32::from_rgb(236, 245, 255), PRIMARY_DARK)).clicked() { recall = r.payload.clone(); }
+                                if r.payload.is_some() && ui.add(compact_button("复制到剪贴板", Color32::from_rgb(223, 239, 227), PRIMARY_DARK)).clicked() { recall = r.payload.clone(); }
                             });
                         }
                     });
