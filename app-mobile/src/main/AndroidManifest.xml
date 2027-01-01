@@ -31,6 +31,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- ShortcutService 只扫描 MAIN/LAUNCHER 主 Activity 的元数据；share-target 的 targetClass 再指向分享 Activity。 -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/erci_share_targets" />
         </activity>
 
         <activity

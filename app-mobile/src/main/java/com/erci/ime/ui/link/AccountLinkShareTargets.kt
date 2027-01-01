@@ -18,6 +18,8 @@ import com.erci.link.account.AccountPeer
 object AccountLinkShareTargets {
     const val PREFIX = "erci-share-"
     const val EXTRA_SHORTCUT_ID = "android.intent.extra.shortcut.ID"
+    /** 与 res/xml/erci_share_targets.xml 中 share-target 的 category 一致；系统只会返回匹配该静态目标的动态快捷方式。 */
+    const val SHARE_CATEGORY = "com.erci.ime.category.LINK_SHARE_TARGET"
 
     fun shortcutId(deviceId: String): String = PREFIX + deviceId
 
@@ -37,14 +39,16 @@ object AccountLinkShareTargets {
             val target = ComponentName(context, AccountLinkShareActivity::class.java)
             val shortcuts = peers.distinctBy { it.deviceId }.take(capacity).mapIndexed { rank, peer ->
                 val name = peer.name.trim().ifBlank { "已连接设备" }
-                val open = Intent(context, AccountLinkActivity::class.java).setAction(Intent.ACTION_VIEW).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP) }
+                // Direct Share 只把快捷方式视为目标的活动；Intent 与 setActivity 必须指向同一 Activity。
+                // 无分享内容时从桌面启动会进入分享页的“未找到可发送内容”提示，不会误发。
+                val open = Intent(context, AccountLinkShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP) }
                 ShortcutInfo.Builder(context, shortcutId(peer.deviceId))
                     .setShortLabel(takeCodePoints(name, 12))
                     .setLongLabel("发送到 " + takeCodePoints(name, 48))
                     .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
                     .setIntent(open)
                     .setActivity(target)
-                    .setCategories(setOf("android.category.SHARE_TARGET"))
+                    .setCategories(setOf(SHARE_CATEGORY))
                     .setLongLived(true)
                     .setRank(rank)
                     .build()

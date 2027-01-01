@@ -79,8 +79,11 @@ class AccountLinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var clipboard: ClipboardManager? = null
     private var clipboardListening = false
-    /** 加密回声抑制：仅保存最近写入/读到文本的SHA-256，不保存明文。 */
+    /** 剪贴板摘要去重/回声抑制：只保存最近文本 SHA-256，不保存明文；系统可能对同一次写入回调多次。 */
+    private val clipboardDigestLock = Any()
     @Volatile private var lastClipboardDigest: String? = null
+    @Volatile private var lastClipboardDigestAt = 0L
+    @Volatile private var lastClipboardWasRemote = false
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { onClipboardChanged() }
 
     override fun onCreate() {
@@ -215,6 +218,7 @@ class AccountLinkService : Service() {
         if (!clipboardListening) return
         runCatching { clipboard?.removePrimaryClipChangedListener(clipListener) }
         clipboardListening = false
+        synchronized(clipboardDigestLock) { lastClipboardDigest = null; lastClipboardDigestAt = 0L; lastClipboardWasRemote = false }
     }
 
     /** 默认输入法的UID可读取后台剪贴板；只发送非敏感、单条纯文本，敏感标记内容丢弃。 */
@@ -228,7 +232,14 @@ class AccountLinkService : Service() {
         val text = runCatching { if (clip.itemCount == 1) clip.getItemAt(0).coerceToText(this).toString() else "" }.getOrNull().orEmpty()
         if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 65536) return
         val d = digest(text)
-        if (d == lastClipboardDigest) { lastClipboardDigest = null; return }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val skip = synchronized(clipboardDigestLock) {
+            // 远端回写窗口内同一摘要的多次回调全部忽略；本机一次复制也可能回调两次，短暂去抖但不永久吞掉再次复制。
+            val window = if (lastClipboardWasRemote) 3000L else 900L
+            if (d == lastClipboardDigest && now - lastClipboardDigestAt in 0..window) { lastClipboardDigestAt = now; true }
+            else { lastClipboardDigest = d; lastClipboardDigestAt = now; lastClipboardWasRemote = false; false }
+        }
+        if (skip) return
         worker.execute {
             if (!autoClipboard) return@execute
             val current = node ?: return@execute
@@ -244,8 +255,12 @@ class AccountLinkService : Service() {
 
     private fun writeSystemClipboard(text: String) {
         if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > 65536) return
-        lastClipboardDigest = digest(text)
-        main.post { if (autoClipboard) runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText("ErciLink", text)) } }
+        val d = digest(text)
+        main.post {
+            if (!autoClipboard) return@post
+            synchronized(clipboardDigestLock) { lastClipboardDigest = d; lastClipboardDigestAt = android.os.SystemClock.elapsedRealtime(); lastClipboardWasRemote = true }
+            runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText("ErciLink", text)) }
+        }
     }
 
     private fun stopPairing() {

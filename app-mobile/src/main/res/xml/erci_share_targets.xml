@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 10+ Direct Share：静态 share-target 声明目标 Activity/类别/MIME；在线设备动态发布匹配该 category 的快捷方式。 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="com.erci.ime.ui.link.AccountLinkShareActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="application/*" />
+        <data android:mimeType="*/*" />
+        <category android:name="com.erci.ime.category.LINK_SHARE_TARGET" />
+    </share-target>
+</shortcuts>
