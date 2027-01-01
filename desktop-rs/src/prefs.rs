@@ -1,4 +1,4 @@
-//! Non-secret local GUI preferences. Never stores account names, passwords or clipboard contents.
+//! Local GUI preferences. Credentials are stored only as Windows DPAPI-protected ciphertext; never plaintext or clipboard contents.
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,8 +11,11 @@ pub struct RustPrefs {
     pub clipboard_auto: Option<bool>,
     /// 加密事件历史开关；未填写默认启用，仅保存事件元数据，从不保存剪贴板明文。
     pub history_enabled: Option<bool>,
-    /// 其他设备在配对时看到的本机名称；不改设备ID/KDF身份，不保存账号或密码。
+    /// 其他设备在配对时看到的本机名称；不改设备ID/KDF身份。
     pub device_name: Option<String>,
+    /// 账号与密码整体经 Windows 当前用户 DPAPI 加密后的密文；可长期保存、重启自动恢复。不是明文也不是密码哈希。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protected_credentials: Option<String>,
 }
 impl RustPrefs {
     pub fn load_default() -> Self { Self::load_from(&default_path()).unwrap_or_default() }
@@ -51,8 +54,8 @@ mod tests {
     #[test]
     fn prefs_round_trip_without_password_or_clipboard_fields() {
         let dir=std::env::temp_dir().join(format!("erci-rust-prefs-{}",std::process::id())); let _=fs::remove_dir_all(&dir); fs::create_dir_all(&dir).unwrap();
-        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false),device_name:Some("我的 Windows 电脑".into())};
-        prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password")); assert_eq!(effective_device_name("  我的\n电脑\0  "),"我的电脑"); assert!(!effective_device_name("").is_empty());
+        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false),device_name:Some("我的 Windows 电脑".into()),protected_credentials:None};
+        prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password")); assert!(!raw.contains("protected_credentials")); assert_eq!(effective_device_name("  我的\n电脑\0  "),"我的电脑"); assert!(!effective_device_name("").is_empty());
         fs::remove_file(&path).unwrap(); fs::remove_dir_all(&dir).unwrap();
     }
 }

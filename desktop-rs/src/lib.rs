@@ -1,6 +1,7 @@
 //! ErciLink Rust rewrite. 当前为账号密码自动配对核心；GUI/旧v1业务后续迁移。
 pub mod account;
 pub mod prefs;
+pub mod secret_store;
 pub mod history;
 pub mod clipboard_sync;
 pub mod context_menu;

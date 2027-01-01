@@ -159,6 +159,7 @@ struct PairingApp {
     pending_send: Vec<std::path::PathBuf>,
     context_note: String,
     outgoing: Arc<Mutex<OutgoingState>>,
+    protected_credentials: Option<String>,
     show_settings: bool,
     show_history: bool,
 }
@@ -198,11 +199,23 @@ impl PairingApp {
         let clip_sync=crate::clipboard_sync::ClipboardSyncState::new(clipboard_auto,baseline.as_deref());
         let history_enabled=saved.history_enabled.unwrap_or(true);
         let tray=make_tray();
-        Self { account: String::new(), password: String::new(), error: None,
+        let protected_credentials=saved.protected_credentials.clone();
+        let mut load_error=None;
+        let (saved_account,saved_password)=match protected_credentials.as_deref() {
+            Some(token)=>match crate::secret_store::unseal(token) {
+                Ok((a,p)) if validate(&a,&p).is_none()=>(a,p),
+                _=>{load_error=Some("本机保存的账号密码无法解密，请重新输入；传输与历史未被修改".to_string());(String::new(),String::new())}
+            },
+            None=>(String::new(),String::new()),
+        };
+        let mut app=Self { account: saved_account, password: saved_password, error: load_error,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), show_settings: false, show_history: false }
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false };
+        // 已安全保存过凭据时，桌面端启动即恢复自动配对，无需每次重新输入。
+        if app.error.is_none() && !app.account.is_empty() && !app.password.is_empty() { app.start(); }
+        app
     }
     fn running(&self) -> bool { self.node.is_some() }
     fn stop(&mut self) {
@@ -212,6 +225,11 @@ impl PairingApp {
     fn start(&mut self) {
         self.error = None;
         if let Some(e) = validate(&self.account, &self.password) { self.error = Some(e.into()); return; }
+        // 先持久化受 DPAPI 保护的凭据；保存失败时拒绝启动，不能静默退化成只保留内存。
+        match crate::secret_store::seal(&self.account, &self.password) {
+            Ok(token)=>{self.protected_credentials=Some(token); self.persist_preferences(); if self.prefs_note.starts_with("本机设置保存失败") { self.error=Some(format!("无法保存受保护凭据：{}",self.prefs_note)); return; }},
+            Err(e)=>{self.error=Some(format!("账号密码无法安全保存：{e}")); return;},
+        }
         self.stop();
         let status = self.status.clone();
         let event_status = status.clone();
@@ -266,7 +284,7 @@ impl PairingApp {
             })).map(|n| n.with_download_dir(incoming_dir.clone()));
         match node {
             Ok(n) => match n.start() {
-                Ok(()) => { self.node = Some(Arc::new(n)); self.password.clear(); if let Ok(mut s)=status.lock(){*s="正在同一局域网寻找同一账号的设备…".into();} }
+                Ok(()) => { self.node = Some(Arc::new(n)); if let Ok(mut s)=status.lock(){*s="正在同一局域网寻找同一账号的设备…".into();} }
                 Err(e) => { n.stop(); self.error=Some(e); }
             },
             Err(e) => self.error = Some(e),
@@ -346,8 +364,8 @@ impl PairingApp {
     }
 
     fn persist_preferences(&mut self) {
-        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst)),device_name:Some(crate::prefs::effective_device_name(&self.device_name))};
-        self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存（不含账号、密码或剪贴板内容）".into(),Err(e)=>format!("本机设置保存失败：{e}")};
+        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst)),device_name:Some(crate::prefs::effective_device_name(&self.device_name)),protected_credentials:self.protected_credentials.clone()};
+        self.prefs_note=match prefs.save_default(){Ok(())=>"本机设置已保存；账号密码使用 Windows DPAPI 加密保存，仅当前 Windows 用户可解密".into(),Err(e)=>format!("本机设置保存失败：{e}")};
     }
 
     /// 双向系统剪贴板桥：自动模式才轮询；远端写入后同步基线，防回环。只同步纯文本。
@@ -455,8 +473,8 @@ impl PairingApp {
             ui.columns(2, |columns| {
                 columns[0].label(RichText::new("账号").size(12.5).strong().color(MUTED));
                 columns[0].add_enabled(!running, egui::TextEdit::singleline(&mut self.account).hint_text("例如：home@example").desired_width(f32::INFINITY));
-                columns[1].label(RichText::new("密码（至少 8 位，仅保留在内存）").size(12.5).strong().color(MUTED));
-                columns[1].add_enabled(!running, egui::TextEdit::singleline(&mut self.password).password(true).hint_text("不会保存到磁盘或日志").desired_width(f32::INFINITY));
+                columns[1].label(RichText::new("密码（至少 8 位，DPAPI 加密保存）").size(12.5).strong().color(MUTED));
+                columns[1].add_enabled(!running, egui::TextEdit::singleline(&mut self.password).password(true).hint_text("已由 Windows DPAPI 加密保存").desired_width(f32::INFINITY));
             });
             if let Some(error) = &self.error {
                 ui.add_space(6.0);
@@ -496,7 +514,7 @@ impl PairingApp {
                 }
             }
             ui.add_space(4.0);
-            ui.label(RichText::new("隐私：密码只用于本机 PBKDF2-HMAC-SHA256 派生，不上传、不写盘、不写日志；双向 HMAC 校验通过才视为已配对。").size(11.5).color(MUTED));
+            ui.label(RichText::new("隐私：账号密码经当前 Windows 用户 DPAPI 加密后长期保存，仅用于本机 PBKDF2-HMAC-SHA256 派生；不保存明文、不上传、不写日志，双向 HMAC 校验通过才视为已配对。").size(11.5).color(MUTED));
         });
 
         ui.add_space(14.0);
@@ -616,7 +634,7 @@ impl PairingApp {
         card(ui, |ui| {
             if fold_row(ui, "设备与系统设置", self.show_settings) { self.show_settings = !self.show_settings; }
             if self.show_settings { ui.add_space(6.0); ui.vertical(|ui| {
-                ui.label(RichText::new("仅在需要时展开；账号、密码与剪贴板正文不会写入配置文件。").size(12.0).color(MUTED));
+                ui.label(RichText::new("仅在需要时展开；账号密码只以 Windows DPAPI 加密密文保存，不写入明文或剪贴板正文。").size(12.0).color(MUTED));
                 ui.add_space(6.0);
                 ui.label(RichText::new("设备名称").size(12.0).strong().color(MUTED));
                 ui.horizontal(|ui| {

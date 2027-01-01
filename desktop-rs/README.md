@@ -1,4 +1,6 @@
-# ErciLink Desktop — Rust 迁移版 0.1.61
+# ErciLink Desktop — Rust 迁移版 0.1.62
+
+> **v0.1.62 账号密码长期加密保存**：桌面端将账号和密码整体用 Windows DPAPI（当前 Windows 用户作用域）加密后保存到本机配置，不写明文。再次启动会自动解密、恢复账号密码（密码框仅显示掩码）并自动开始配对；运行中不再清空内存密码，停止后可直接重新开始。传输与历史继续使用 AES‑256‑GCM/PBKDF2，不改变线协议。DPAPI 密文绑定当前 Windows 用户，换绑定到相同配置也无法解密；删除 `%LOCALAPPDATA%\ErciLink\rust-settings.json` 可忘记本机凭据。验证截图 `docs/m45/assets/desktop-ui-v0.1.62-password-persisted.png`。
 
 > **v0.1.61 全白底修订**：按用户要求，窗口背景、无边框标题栏、所有内容卡片、状态条、输入框与折叠栏静态底色均为纯白 `#FFFFFF`；卡片用低对比绿灰细描边区分，绿色只保留在按钮、图标、状态胶囊与悬停/选中反馈。实际客户区/卡片像素取样均为 RGB(255,255,255)，验收截图 `docs/m45/assets/desktop-ui-v0.1.61-white.png`。功能与协议未变。
 

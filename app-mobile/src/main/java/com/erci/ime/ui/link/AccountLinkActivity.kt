@@ -46,6 +46,7 @@ class AccountLinkActivity : Activity() {
     private var binder: AccountLinkService.LocalBinder? = null
     private var bound = false
     private var binding = false
+    private var autoStarted = false
     private val handler = Handler(Looper.getMainLooper())
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -93,12 +94,17 @@ class AccountLinkActivity : Activity() {
             text = "同一 Wi-Fi 下的 Windows 电脑与手机填写相同账号、相同密码，即自动发现并完成双向身份校验。无需互联码或扫码，不申请相机权限。"
             textSize = 14f; setTextColor(palette.panelSecondary); setLineSpacing(dpF(3f), 1f)
         })
+        val savedCredentials = AccountSecretStore.load(this)
         content.addView(card().apply {
             addView(fieldLabel("账号"))
-            account = input("例如：home@example", false).apply { setText(getSharedPreferences("erci_account_link", MODE_PRIVATE).getString("account", "")); setSelection(text.length) }
+            account = input("例如：home@example", false).apply {
+                setText(savedCredentials?.first ?: AccountSecretStore.legacyAccount(this@AccountLinkActivity)); setSelection(text.length)
+            }
             addView(account)
             addView(fieldLabel("密码"))
-            password = input("至少8个字符；不保存到磁盘", true)
+            password = input("至少8个字符；与账号一起由 Android Keystore 加密保存", true).apply {
+                if (savedCredentials != null) { setText(savedCredentials.second); setSelection(text.length) }
+            }
             addView(password)
             error = TextView(this@AccountLinkActivity).apply { textSize = 12.5f; setTextColor(palette.danger); setPadding(dp(3), dp(8), dp(3), 0); visibility = View.GONE }
             addView(error)
@@ -150,7 +156,7 @@ class AccountLinkActivity : Activity() {
             }
             addView(autoClipboard)
             addView(TextView(this@AccountLinkActivity).apply {
-                text = "安全说明：密码只用于本机派生密钥，不上传、不写入设置或日志。当前支持账号认证、加密文字/文件、传输进度与取消、加密历史回放。关闭自动同步后不会自动发送本机剪贴板，也不会把来文写入系统剪贴板；手动发送和文件传输仍可用。"
+                text = "安全说明：账号密码使用 Android Keystore 内的不可导出密钥经 AES-256-GCM 加密后长期保存在本机；不保存明文、不上传、不写日志，卸载应用或清除应用数据会删除本机副本。传输文字与文件均端到端加密。关闭自动同步后不会自动发送本机剪贴板，也不会把来文写入系统剪贴板；手动发送和文件传输仍可用。"
                 textSize = 12.5f; setTextColor(palette.panelSecondary); setPadding(0, dp(12), 0, 0); setLineSpacing(dpF(3f), 1f)
             })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -169,6 +175,12 @@ class AccountLinkActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        if (savedCredentials != null) {
+            // 已加密保存过：页面打开时自动恢复配对；若服务已在运行则只附着，不切换为停止。
+            window.decorView.post {
+                if (!autoStarted && !isFinishing && binder?.isActive() != true) { autoStarted = true; toggle() }
+            }
+        }
     }
 
     override fun onStart() {
@@ -225,11 +237,16 @@ class AccountLinkActivity : Activity() {
         val invalid = AccountLinkNode.validate(a, p)
         if (invalid != null) { error.text = invalid; error.visibility = View.VISIBLE; return }
         error.visibility = View.GONE
-        getSharedPreferences("erci_account_link", MODE_PRIVATE).edit().putString("account", AccountCredentials.normalizeAccount(a)).apply()
+        // 先以 Android Keystore 保护的 AES-GCM 密文保存；失败则拒绝启动，不回退到明文。
+        if (!AccountSecretStore.save(applicationContext, AccountCredentials.normalizeAccount(a), p)) {
+            error.text = "账号密码无法安全保存到系统密钥库，未启动自动配对；请解锁后重试"
+            error.visibility = View.VISIBLE
+            return
+        }
         val intent = Intent(this, AccountLinkService::class.java).setAction(Intent.ACTION_SYNC)
             .putExtra(AccountLinkService.EXTRA_ACCOUNT, a).putExtra(AccountLinkService.EXTRA_PASSWORD, p)
         startForegroundService(intent)
-        password.setText("")
+        // 密码框保持掩码显示，不主动清空；下次打开或系统重启服务时解密恢复。
         status.text = "正在启动局域网自动配对服务…"
         action.text = "停止自动配对"
         if (!bound) bindService(Intent(this, AccountLinkService::class.java), connection, Context.BIND_AUTO_CREATE)

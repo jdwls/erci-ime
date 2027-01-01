@@ -1,6 +1,6 @@
 [package]
 name = "erci-link-desktop"
-version = "0.1.61"
+version = "0.1.62"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "ErciLink Windows desktop rewrite in Rust"
@@ -8,6 +8,9 @@ description = "ErciLink Windows desktop rewrite in Rust"
 [features]
 default = ["gui"]
 gui = ["dep:eframe"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52.0", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
 
 [dependencies]
 eframe = { version = "0.31.1", optional = true }

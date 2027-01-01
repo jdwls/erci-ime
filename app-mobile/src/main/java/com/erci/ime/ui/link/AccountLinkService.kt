@@ -120,8 +120,12 @@ class AccountLinkService : Service() {
             }
             return START_NOT_STICKY
         }
-        val account = intent?.getStringExtra(EXTRA_ACCOUNT).orEmpty()
-        val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
+        val suppliedAccount = intent?.getStringExtra(EXTRA_ACCOUNT).orEmpty()
+        val suppliedPassword = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
+        // START_STICKY 进程重建或 intent 未携带凭据时，从 Android Keystore 解密已长期保存的账号密码。
+        val stored = if (suppliedAccount.isBlank() || suppliedPassword.isBlank()) AccountSecretStore.load(this) else null
+        val account = suppliedAccount.ifBlank { stored?.first.orEmpty() }
+        val password = suppliedPassword.ifBlank { stored?.second.orEmpty() }
         val invalid = AccountLinkNode.validate(account, password)
         if (invalid != null) {
             status = invalid
@@ -152,7 +156,8 @@ class AccountLinkService : Service() {
             updateNotification(status)
             if (outcome.isSuccess && autoClipboard) main.post { startClipboardListening() }
         }
-        return START_NOT_STICKY
+        // 进程被系统回收后由 START_STICKY 的 null intent 重建，并从受保护存储恢复凭据继续配对。
+        return START_STICKY
     }
 
     /** 在线设备集合和系统快捷方式更新在同一锁内排序，避免并发断开/配对把旧集合最后写回系统。 */
