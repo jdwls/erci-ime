@@ -92,6 +92,8 @@ class FuzzyPinyinActivity : Activity() {
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) })
         content.addView(actions, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
         setContentView(scroll)
+        // 独立页同样处于 Android 15+ edge-to-edge 窗口，避免返回键/标题进入状态栏和挖孔。
+        scroll.applySystemBarInsets()
     }
 
     private fun addGroup(parent: LinearLayout, titleRes: Int, group: PinyinTypoCorrector.FuzzyGroup) {

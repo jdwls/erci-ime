@@ -64,6 +64,8 @@ class MemoryManagerActivity : Activity() {
         scroll.addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        // 独立记忆管理页：给根布局留出状态栏、挖孔、导航栏和手势条安全区。
+        root.applySystemBarInsets()
         render()
     }
 

@@ -16,7 +16,6 @@ import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -88,20 +87,9 @@ class SettingsActivity : Activity() {
             )
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            // Android 15+ 强制 edge-to-edge：首页与各二级页共用此根布局，给内容留出状态栏/挖孔与导航栏安全区。
-            setOnApplyWindowInsetsListener { view, insets ->
-                if (Build.VERSION.SDK_INT >= 30) {
-                    val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                } else {
-                    @Suppress("DEPRECATION")
-                    val legacyTop = maxOf(insets.systemWindowInsetTop, if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.safeInsetTop ?: 0 else 0)
-                    @Suppress("DEPRECATION")
-                    view.setPadding(insets.systemWindowInsetLeft, legacyTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                }
-                insets
-            }
         }
+        // 首页与各二级页共用此根布局；统一应用状态栏/挖孔/导航栏安全区。
+        scroll.applySystemBarInsets()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16f).toInt(), dp(4f).toInt(), dp(16f).toInt(), dp(32f).toInt())
@@ -983,7 +971,7 @@ class SettingsActivity : Activity() {
         const val PAGE_LEXICON = "lexicon"
         const val PAGE_VOICE = "voice"
         const val PAGE_AI = "ai"
-        const val FALLBACK_VERSION = "0.1.64"
+        const val FALLBACK_VERSION = "0.1.65"
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null
         var lexiconPreviewLoading: Boolean = false

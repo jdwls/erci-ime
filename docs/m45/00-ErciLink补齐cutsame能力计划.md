@@ -67,3 +67,5 @@
 - Android v0.1.63：修复 Android 15+ 强制 edge-to-edge 下跨设备自动配对页返回按钮与状态栏/挖孔重叠。根布局应用 systemBars+displayCutout Insets（API30+），旧版使用兼容 insets；保留整屏渐变背景。真机 Redmi Android17/HyperOS 实装验证：返回按钮 bounds 由[54,30][186,162]变为[54,174][186,306]，状态栏下方无重叠，底部手势导航也避让。双包/lint通过，核心测试13项通过。真机截图 docs/m45/assets/android-v0.1.63-insets.webp。
 
 - Android v0.1.64：补修设置首页及词汇/语音/AI二级页共用 ScrollView 根布局的 WindowInsets 安全区。真机 Redmi Android17/HyperOS 实装 v0.1.64 验证：返回箭头 bounds 由[48,18][192,150]变为[48,162][192,294]，标题由[204,48][1108,119]变为[204,192][1108,263]；状态栏/挖孔和底部手势条均无重叠。真机截图 docs/m45/assets/android-v0.1.64-home-insets.png。双包构建/lint通过。
+
+- Android v0.1.65：全量审计 Activity 后新增共享 SystemBarInsets.applySystemBarInsets，模糊拼音页与记忆管理页独立根布局也应用状态栏/挖孔/导航栏安全区；设置首页改走同一 helper。真机 v0.1.65 验证：模糊拼音返回键[54,195][186,327]、标题[186,219][970,303]；记忆管理返回键[54,174][186,306]、标题[186,198][970,282]，两页均避开顶部挖孔和底部手势条。截图 docs/m45/assets/android-v0.1.65-fuzzy-insets.png 与 android-v0.1.65-memory-insets.png。双包/lint通过。
