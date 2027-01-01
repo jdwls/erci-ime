@@ -14,7 +14,6 @@ const CARD: Color32 = Color32::WHITE;
 const INK: Color32 = Color32::from_rgb(20, 32, 51);
 const MUTED: Color32 = Color32::from_rgb(91, 106, 128);
 const BORDER: Color32 = Color32::from_rgb(220, 229, 241);
-const NAVY: Color32 = Color32::from_rgb(15, 30, 53);
 const PRIMARY: Color32 = Color32::from_rgb(23, 105, 224);
 const PRIMARY_DARK: Color32 = Color32::from_rgb(24, 79, 150);
 const TEAL: Color32 = Color32::from_rgb(12, 139, 122);
@@ -349,24 +348,24 @@ impl PairingApp {
         let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
         let status_is_error = status.starts_with("认证未通过") || status.starts_with("启动失败") || status.starts_with("文件发送失败");
 
-        // ── 品牌头部：深色高对比，运行状态作为一眼可见的胶囊 ──
-        egui::Frame::new().fill(NAVY).corner_radius(22.0).inner_margin(20.0).show(ui, |ui| {
+        // ── 品牌头部：与内容一致的浅色卡片，不使用深色大底框 ──
+        egui::Frame::new().fill(Color32::from_rgb(246, 250, 255)).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(22.0).inner_margin(20.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 52.0), egui::Sense::hover());
-                ui.painter().circle_filled(rect.center(), 26.0, Color32::from_rgb(37, 132, 255));
-                ui.painter().circle_stroke(rect.center(), 25.0, egui::Stroke::new(1.0, Color32::from_rgb(120, 180, 255)));
+                ui.painter().circle_filled(rect.center(), 26.0, Color32::from_rgb(23, 105, 224));
+                ui.painter().circle_stroke(rect.center(), 25.0, egui::Stroke::new(1.0, Color32::from_rgb(153, 192, 246)));
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(28.0), Color32::WHITE);
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("ErciLink").size(27.0).strong().color(Color32::WHITE));
-                    ui.label(RichText::new(format!("跨设备加密传输  ·  Rust 原生 v{VERSION}")).size(12.5).color(Color32::from_rgb(166, 194, 228)));
+                    ui.label(RichText::new("ErciLink").size(27.0).strong().color(INK));
+                    ui.label(RichText::new(format!("跨设备加密传输  ·  Rust 原生 v{VERSION}")).size(12.5).color(MUTED));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (pill_text, pill_fill) = if status_is_error {
-                        ("●  需要处理", Color32::from_rgb(122, 42, 52))
-                    } else if running { ("●  服务运行中", Color32::from_rgb(18, 92, 86)) } else { ("●  尚未连接", Color32::from_rgb(42, 70, 106)) };
+                    let (pill_text, pill_fill, pill_ink) = if status_is_error {
+                        ("●  需要处理", Color32::from_rgb(255, 235, 237), DANGER)
+                    } else if running { ("●  服务运行中", MINT, TEAL_DARK) } else { ("●  尚未连接", Color32::from_rgb(232, 240, 250), PRIMARY_DARK) };
                     egui::Frame::new().fill(pill_fill).corner_radius(16.0).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
-                        ui.label(RichText::new(pill_text).size(12.5).strong().color(Color32::WHITE));
+                        ui.label(RichText::new(pill_text).size(12.5).strong().color(pill_ink));
                     });
                 });
             });
