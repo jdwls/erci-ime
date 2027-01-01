@@ -111,6 +111,7 @@ class SettingsActivity : Activity() {
             }
             PAGE_VOICE -> {
                 content.addView(buildVoiceModelCard(palette), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f).toInt() })
+                content.addView(buildContextModelCard(palette), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f).toInt() })
                 showRoot(scroll); return
             }
             PAGE_AI -> {
@@ -803,6 +804,30 @@ class SettingsActivity : Activity() {
         return card
     }
 
+    /** v0.1.69：显示可选的共享只读80MB上下文n-gram状态；不在此下载，不读取用户正文。 */
+    private fun buildContextModelCard(palette: ThemePalette): View {
+        val file = File(filesDir, "models/context/context-zh.erng")
+        val ready = file.isFile && file.length() in 1..80_000_000L
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = solidBackground(palette.panelCard, 14f)
+            setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(14f).toInt())
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_context_model_title); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelText)
+            })
+            addView(TextView(this@SettingsActivity).apply {
+                text = if (ready) getString(R.string.settings_context_model_ready, String.format(Locale.US, "%.1f", file.length() / 1_000_000.0))
+                else getString(R.string.settings_context_model_missing)
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(if (ready) palette.success else palette.warning)
+                setPadding(0, dp(6f).toInt(), 0, 0); setLineSpacing(0f, 1.15f)
+            })
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_context_model_note); textSize = 12f; setTextColor(palette.panelSecondary)
+                setPadding(0, dp(7f).toInt(), 0, 0); setLineSpacing(0f, 1.15f)
+            })
+        }
+    }
+
     /** 自定义模型配置：仅保存地址/模型名/可选密钥。不在此处发请求、不显示密钥明文。 */
     private fun buildAiSettings(palette: ThemePalette): View {
         val current = AiSettings.load(this)
@@ -1036,7 +1061,7 @@ class SettingsActivity : Activity() {
         const val PAGE_LEXICON = "lexicon"
         const val PAGE_VOICE = "voice"
         const val PAGE_AI = "ai"
-        const val FALLBACK_VERSION = "0.1.68"
+        const val FALLBACK_VERSION = "0.1.69"
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null
         var lexiconPreviewLoading: Boolean = false

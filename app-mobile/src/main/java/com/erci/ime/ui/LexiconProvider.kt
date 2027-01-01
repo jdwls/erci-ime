@@ -5,9 +5,12 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.erci.engine.AssociativeSuggester
+import com.erci.engine.ContextLanguageScorer
+import com.erci.engine.ContextNgramModel
 import com.erci.engine.Entry
 import com.erci.engine.Lexicon
 import com.erci.engine.PinyinTypoCorrector
+import java.io.File
 
 /**
  * 词库提供者（M1）：从 assets/lexicon.bin 懒加载 Lexicon。
@@ -31,6 +34,12 @@ class LexiconProvider(context: Context) {
     /** 离线联想兜底；与词库在同一后台线程建好，主线程只读。 */
     @Volatile
     private var suggester: AssociativeSuggester? = null
+
+    /** v0.1.69 可选80MB只读上下文模型；缺失/损坏只禁用重排，不影响基础词库。仅在后台加载线程发布一次。 */
+    @Volatile
+    private var contextNgram: ContextNgramModel? = null
+
+    fun contextScorer(): ContextLanguageScorer? = contextNgram
 
     /** M18 词语联想：词前缀→后续候选；与词库一起后台加载。 */
     @Volatile
@@ -59,9 +68,16 @@ class LexiconProvider(context: Context) {
 
     fun exactSuggestionWords(): Set<String> = candidateExactWords
 
+    /** 当前直接查词命中候选的静态词频（正数），供上下文排序与语言分做有原则的插值；无命中时为empty。 */
+    @Volatile
+    private var candidateStaticScores: Map<String, Double> = emptyMap()
+
+    fun currentStaticScores(): Map<String, Double> = candidateStaticScores
+
     fun clearCurrentSuggestions() {
         candidatePinyin = emptyMap()
         candidateExactWords = emptySet()
+        candidateStaticScores = emptyMap()
     }
 
     @Volatile
@@ -95,6 +111,7 @@ class LexiconProvider(context: Context) {
         return try {
             candidatePinyin = emptyMap()
             candidateExactWords = emptySet()
+            candidateStaticScores = emptyMap()
             val normalized = AssociativeSuggester.normalizeQuery(prefix)
             // M41：单字母只预测常用单字，绝不混入拼音以该字母开头的多字词。
             if (normalized.length == 1) {
@@ -102,6 +119,7 @@ class LexiconProvider(context: Context) {
                 if (singles.isNotEmpty()) {
                     candidatePinyin = singles.associate { it.word to it.pinyin }
                     candidateExactWords = singles.map { it.word }.toSet()
+                    candidateStaticScores = singles.associate { it.word to it.freq.toDouble().coerceAtLeast(1.0) }
                     return singles.map { it.word }
                 }
             }
@@ -109,6 +127,8 @@ class LexiconProvider(context: Context) {
             if (exact.isNotEmpty()) {
                 candidatePinyin = exact.associate { it.word to it.pinyin }
                 candidateExactWords = exact.filter { it.pinyin == normalized }.map { it.word }.toSet()
+                // lookup同词保留最高频记录；上下语言重排仅在有完整静态先验与模型分数的同一组内进行。
+                candidateStaticScores = exact.groupBy { it.word }.mapValues { (_, entries) -> entries.maxOf { it.freq }.toDouble().coerceAtLeast(1.0) }
                 return exact.map { it.word }
             }
             // M19 错拼纠错：对长度 >=3 的拼音做一次相邻换位/漏键/错键（键盘邻键）纠正，
@@ -226,6 +246,21 @@ class LexiconProvider(context: Context) {
             } catch (e: Exception) {
                 Log.w(TAG, "english lexicon unavailable (${e.javaClass.simpleName})")
             }
+            // 独立可选数据：不在APK中重复携带，只读映射filesDir模型；未下载时基础拼音行为完全不变。
+            try {
+                val modelFile = File(appContext.filesDir, CONTEXT_MODEL_RELATIVE_PATH)
+                if (modelFile.isFile) {
+                    val started = System.nanoTime()
+                    val model = ContextNgramModel.open(modelFile.toPath())
+                    contextNgram = model
+                    Log.i(TAG, "context ngram ready: ${ContextNgramModel.describe(model)} in ${(System.nanoTime() - started) / 1_000_000} ms")
+                } else {
+                    Log.i(TAG, "context ngram optional model not installed")
+                }
+            } catch (e: Exception) {
+                contextNgram = null
+                Log.w(TAG, "context ngram unavailable (${e.javaClass.simpleName})")
+            }
             mainHandler.post { onReady?.invoke() }
         } catch (e: Exception) {
             state = State.FAILED
@@ -240,6 +275,7 @@ class LexiconProvider(context: Context) {
         const val ASSET_NAME = "lexicon.bin"
         const val ENGLISH_ASSET_NAME = "english_lexicon.bin"
         const val MAX_CANDIDATES = 128
+        const val CONTEXT_MODEL_RELATIVE_PATH = "models/context/context-zh.erng"
         private val typoCache = LinkedHashMap<String, List<String>>()
         private val CURATED = mapOf(
             "今天" to listOf("天气", "上午", "下午", "晚上", "是", "有", "会", "要"),

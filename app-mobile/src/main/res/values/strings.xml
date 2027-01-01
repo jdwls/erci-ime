@@ -73,6 +73,10 @@
     <string name="settings_voice_model_tiny_size">中文模型 %1$s MiB + Silero VAD %2$s MiB = 解压后 %3$s MiB</string>
     <string name="settings_voice_model_tiny_languages">TinyASR 官方中文 INT4 模型，用于普通话流式听写；原生输出草稿与句末文字，可配合下方“语音词典”做上下文偏置和确定性纠错。</string>
     <string name="settings_voice_model_tiny_vad">语音端点检测：TinyASR 内置 Silero ONNX（本地检测说话起止）；音频与识别结果不上传。</string>
+    <string name="settings_context_model_title">本地上下文语言模型（可选，80MB上限）</string>
+    <string name="settings_context_model_ready">上下文模型已安装：%1$s MB / 80MB上限 · 打字与语音终句共用同一只读文件</string>
+    <string name="settings_context_model_missing">上下文模型未安装，基础拼音与语音仍可使用；模型上限80MB，不随APK重复打包</string>
+    <string name="settings_context_model_note">这是本地n-gram语言打分模型，不是生成式大模型。只重排已有候选及保守修正同音单字，不联网；个人学习数据另存加密小库。</string>
     <string name="settings_voice_model_fallback_note">旧模型回退：Paraformer-zh · int8 ORT（FunASR），仅在内部回退开关启用时使用；当前未作为默认引擎。</string>
     <string name="settings_voice_model_title">Paraformer-zh · int8 ORT（FunASR）</string>
     <string name="settings_voice_model_entry_desc">查看本地语音模型、大小与运行状态</string>

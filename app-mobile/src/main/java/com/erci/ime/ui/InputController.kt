@@ -40,6 +40,8 @@ class InputController(
 
     private val buffer = StringBuilder()
     private val userWords = UserWordStore(keyboardView.context)
+    /** 最近手动上屏的中文候选词（最多2个），仅本次输入会话内存；用于拼音候选的上下文重排，不持久化。 */
+    private val recentContextWords = ArrayDeque<String>()
     private var candidates: List<String> = emptyList()
     private var composingActive = false
 
@@ -130,6 +132,7 @@ class InputController(
             } else {
                 commitText(" ")
             }
+            recentContextWords.clear()
             return
         }
         when {
@@ -137,6 +140,7 @@ class InputController(
                 val chosen = candidates.first()
                 rememberCandidate(chosen)
                 commitText(chosen)
+                rememberContextWord(chosen)
                 clearBuffer()
                 showAssociations(chosen)
             }
@@ -144,9 +148,10 @@ class InputController(
             buffer.isNotEmpty() -> {
                 commitText(buffer.toString())
                 clearBuffer()
+                recentContextWords.clear()
             }
 
-            else -> commitText(" ")
+            else -> { commitText(" "); recentContextWords.clear() }
         }
     }
 
@@ -167,7 +172,7 @@ class InputController(
             } else {
                 val result = editorSession.deleteBackward(1)
                 report(result)
-                if (result is EditorResult.Ok) refreshAssociationsAfterDeletion()
+                if (result is EditorResult.Ok) { recentContextWords.clear(); refreshAssociationsAfterDeletion() }
             }
         }
     }
@@ -197,6 +202,7 @@ class InputController(
             clearBuffer()
         }
         report(editorSession.deleteAllBeforeCursor())
+        recentContextWords.clear()
         candidateBar.setPreedit(null)
         candidateBar.setCandidates(emptyList()) { }
     }
@@ -215,6 +221,7 @@ class InputController(
         candidateBar.setPreedit(null)
         candidateBar.setCandidates(emptyList()) { }
         // M12：右下角蓝键从“搜索”改为“换行”，直接提交换行字符而不触发宿主的搜索/发送动作。
+        recentContextWords.clear()
         editorSession.commit("\n")
     }
 
@@ -242,6 +249,7 @@ class InputController(
         if (textTarget != null) return
         // 空格滑移：先把拼音缓冲上屏再移动光标，避免 composing 区间移动导致宿主错乱。
         flushBuffer()
+        recentContextWords.clear()
         if (delta != 0) editorSession.moveCursor(delta)
     }
 
@@ -297,6 +305,7 @@ class InputController(
         }
         flushBuffer()
         commitText(text)
+        recentContextWords.clear()
     }
 
     // ------------------------------------------------------------ 工具条回调
@@ -305,6 +314,7 @@ class InputController(
         if (textTarget != null) return
         flushBuffer()
         report(editorSession.deleteWord())
+        recentContextWords.clear()
     }
 
     /** M13 编辑工具：删一个字（按宿主/输入法的码点规则，不影响已确认的英文缓冲之外内容）。 */
@@ -312,12 +322,14 @@ class InputController(
         if (textTarget != null) return
         flushBuffer()
         report(editorSession.deleteBackward(1))
+        recentContextWords.clear()
     }
 
     override fun onUndo() {
         if (textTarget != null) return
         flushBuffer()
         report(editorSession.undo())
+        recentContextWords.clear()
     }
 
     override fun onCopy() {
@@ -385,6 +397,7 @@ class InputController(
         if (text.isEmpty() || secure) return
         flushBuffer()
         report(editorSession.commit(text))
+        recentContextWords.clear()
     }
 
     /**
@@ -401,6 +414,7 @@ class InputController(
         voiceComposingActive = false
         voicePartialText = ""
         report(editorSession.commit(text))
+        recentContextWords.clear()
     }
 
     /** M17 语音边说边写：识别预览直接更新到宿主输入框的 composing 区，而不是只显示在浮层里。 */
@@ -524,6 +538,7 @@ class InputController(
     fun reset() {
         voiceComposingActive = false
         voicePartialText = ""
+        recentContextWords.clear()
         buffer.setLength(0)
         candidates = emptyList()
         composingActive = false
@@ -580,7 +595,11 @@ class InputController(
             val recalled = userWords.suggest(prefix, MAX_CANDIDATES)
             val learned = if (singleLetter) CandidateOrderer.personalForSingleLetter(recalled, static) else recalled
             val merged = (learned + static).distinct()
-            CandidateOrderer.arrange(merged, exactWords, userWords.usageCounts()).take(MAX_CANDIDATES)
+            CandidateOrderer.arrange(
+                merged, exactWords, userWords.usageCounts(),
+                previousWords = recentContextWords.toList(), contextScorer = lexiconProvider.contextScorer(),
+                staticScores = lexiconProvider.currentStaticScores(),
+            ).take(MAX_CANDIDATES)
         }
         candidateBar.setPreedit(
             when {
@@ -616,6 +635,7 @@ class InputController(
     private fun commitCandidate(word: String) {
         rememberCandidate(word)
         commitText(word)
+        rememberContextWord(word)
         clearBuffer()
         showAssociations(word)
     }
@@ -644,6 +664,7 @@ class InputController(
             // M39：联想续写也是主动选词，计入个人词频，记忆页可见并可参与后续置顶。
             userWords.learnAssociation(word)
             commitText(word)
+            rememberContextWord(word)
             clearBuffer()
             showAssociations(word)
         }
@@ -661,6 +682,7 @@ class InputController(
         candidateBar.setPreedit(null)
         candidateBar.setCandidates(emptyList()) { }
         val result = editorSession.replaceRecent(replaceBefore, value)
+        recentContextWords.clear()
         report(result)
         if (result is EditorResult.Ok && !password) showAssociations(value)
     }
@@ -669,6 +691,13 @@ class InputController(
     private fun commitText(text: String) {
         val target = textTarget
         if (target != null) target.append(text) else editorSession.commit(text)
+    }
+
+    /** 只把已上屏的中文候选记作后续词上下文；非中文/普通字母/标点或面板文本会断开上下文。 */
+    private fun rememberContextWord(word: String) {
+        if (word.length !in 1..12 || !word.all(::isHan)) { recentContextWords.clear(); return }
+        if (recentContextWords.size == 2) recentContextWords.removeFirst()
+        recentContextWords.addLast(word)
     }
 
     /** 安全域的直接上屏：不经 composing，也不刷新候选。 */

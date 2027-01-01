@@ -34,6 +34,8 @@ android {
 }
 
 dependencies {
+    // v0.1.69：共享只读上下文n-gram解码器（纯JVM），与键盘主进程映射同一80MB文件，不复制数据。
+    implementation(project(":core-engine"))
     // M28 主模型归档仍为 tar.bz2，Android 无内置 bzip2；只加这一个 Apache-2.0 依赖。
     implementation("org.apache.commons:commons-compress:1.26.2")
     testImplementation("junit:junit:4.13.2")

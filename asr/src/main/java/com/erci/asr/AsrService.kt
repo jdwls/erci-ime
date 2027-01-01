@@ -21,6 +21,8 @@ import com.erci.asr.tiny.TinyAsrProtocol
 import com.erci.asr.tiny.TinyAsrSession
 import com.erci.asr.tiny.TinyEvent
 import com.erci.asr.tiny.TinyLexiconContext
+import com.erci.engine.ContextNgramModel
+import com.erci.engine.ContextTextRescorer
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.WaveReader
 import java.util.concurrent.CountDownLatch
@@ -68,6 +70,12 @@ class AsrService : Service() {
     /** TinyASR中文流式引擎；与旧 Paraformer 互斥，用于快速回退。 */
     @Volatile
     private var tinyEngine: TinyAsrEngine? = null
+
+    /** v0.1.69 可选共享80MB上下文模型：同盘只读映射，只用于语音终句保守同音重打分，部分字幕完全不跑。 */
+    @Volatile
+    private var contextModel: ContextNgramModel? = null
+    @Volatile
+    private var contextRescorer: ContextTextRescorer? = null
 
     @Volatile
     private var audioRecord: AudioRecord? = null
@@ -177,6 +185,8 @@ class AsrService : Service() {
         engine = null
         tinyEngine?.release()
         tinyEngine = null
+        contextRescorer = null
+        contextModel = null
         stopForegroundInternal()
         commandExecutor.shutdownNow()
         decodeExecutor.shutdownNow()
@@ -197,6 +207,7 @@ class AsrService : Service() {
 
         val t0 = SystemClock.elapsedRealtime()
         val useTiny = useTinyEngine()
+        if (useTiny) ensureContextRescorer()
         try {
             if (useTiny) {
                 tinyEngine = TinyAsrEngine.create(this)
@@ -581,10 +592,17 @@ class AsrService : Service() {
             if (s.cancelRequested || s.ended) return
             when (event) {
                 is TinyEvent.Commit -> {
-                    val text = TinyAsrProtocol.render(event.words)
+                    // 外部n-gram只在原生冻结的终句生效；partial从未经过这里，不增加实时字幕延迟。
+                    val rescored = contextRescorer?.rescore(event.words.map { it.text })
+                    val finalWords = if (rescored != null && rescored.changes.isNotEmpty()) {
+                        val replacements = rescored.changes.associate { it.index to it.to }
+                        event.words.mapIndexed { index, word -> replacements[index]?.let { word.copy(text = it) } ?: word }
+                    } else event.words
+                    val text = TinyAsrProtocol.render(finalWords)
                     if (text.isNotEmpty()) {
                         try { s.callback.onFinal(text) } catch (t: RemoteException) { Log.w(AsrConfig.TAG, "onFinal remote: " + t.javaClass.simpleName) }
-                        Log.i(AsrConfig.TAG, "tiny commit session=" + s.id + " chars=" + text.length)
+                        val rescoreNote = if (rescored == null) "context=off" else ContextTextRescorer.summarize(rescored)
+                        Log.i(AsrConfig.TAG, "tiny commit session=" + s.id + " chars=" + text.length + " " + rescoreNote)
                     }
                 }
                 is TinyEvent.Partial -> if (includePartial) {
@@ -840,6 +858,23 @@ class AsrService : Service() {
 
     private fun hasAudioPermission(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** 与键盘共用 models/context/context-zh.erng：缺失/损坏自动禁用，绝不影响听写可用性。 */
+    private fun ensureContextRescorer() {
+        if (contextRescorer != null) return
+        try {
+            val file = java.io.File(filesDir, "models/context/context-zh.erng")
+            if (!file.isFile) return
+            val t0 = SystemClock.elapsedRealtime()
+            val model = ContextNgramModel.open(file.toPath())
+            contextModel = model
+            contextRescorer = ContextTextRescorer(model)
+            Log.i(AsrConfig.TAG, "context voice rescorer ready: ${ContextNgramModel.describe(model)} in ${SystemClock.elapsedRealtime() - t0} ms")
+        } catch (t: Throwable) {
+            contextModel = null; contextRescorer = null
+            Log.w(AsrConfig.TAG, "context voice unavailable: " + t.javaClass.simpleName)
+        }
+    }
 
     /** 默认 TinyASR 中文；rollback 用 SharedPreferences("erci_asr_engine").engine="paraformer"（:asr 同应用私有存储）。 */
     private fun useTinyEngine(): Boolean =

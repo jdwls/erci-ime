@@ -16,13 +16,44 @@ object CandidateOrderer {
         candidates: List<String>,
         exactWords: Set<String>,
         usageCounts: Map<String, Int>,
+        previousWords: List<String> = emptyList(),
+        contextScorer: ContextLanguageScorer? = null,
+        staticScores: Map<String, Double> = emptyMap(),
     ): List<String> {
         val unique = candidates.distinct()
         if (unique.isEmpty()) return emptyList()
         fun personalOrder(words: List<String>): List<String> =
             if (usageCounts.isEmpty()) words else words.sortedWith(compareByDescending<String> { usageCounts[it] ?: 0 })
+        // v0.1.69：上下文模型只能在既有组内重排，不能跨精确整词/更长前缀的防劫持边界。
+        // 保留静态/个人原有次序为轻量先验，避免两候选条件概率都很低时被完全洗牌。
+        fun contextualOrder(words: List<String>): List<String> {
+            if (contextScorer == null || previousWords.isEmpty() || words.size < 2 || !contextScorer.hasContext(previousWords)) return words
+            // 模型未覆盖的候选（例如训练分词与Frost词条边界不同）固定保留原槽位；只对有静态词频且有模型分数的
+            // 候选在自己的槽位间重排。这样不会因OOV被伪造低概率，也仍能让已登录的同音竞争词利用上下文。
+            val result = words.toMutableList()
+            val indices = ArrayList<Int>()
+            val scored = ArrayList<Pair<Int, Double>>()
+            for (index in words.indices) {
+                val word = words[index]
+                val lp = contextScorer.scoreNext(word, previousWords) ?: continue
+                val freq = staticScores[word] ?: continue
+                if (!lp.isFinite() || !freq.isFinite() || freq <= 0.0) continue
+                val personal = if (usageCounts.isEmpty()) 0.0 else PERSONAL_WEIGHT * kotlin.math.ln(1.0 + (usageCounts[word] ?: 0))
+                indices += index
+                scored += index to (kotlin.math.ln(freq) + personal + CONTEXT_WEIGHT * lp)
+            }
+            if (scored.size < 2) return words
+            val ordered = scored.sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { it.first })
+            for (slot in indices.indices) result[indices[slot]] = words[ordered[slot].first]
+            return result
+        }
         val exact = unique.filter { it in exactWords }
         val extensions = unique.filter { it !in exactWords }
-        return personalOrder(exact) + personalOrder(extensions)
+        return contextualOrder(personalOrder(exact)) + contextualOrder(personalOrder(extensions))
     }
+
+    // 通用词频来自现有Frost词库，是通用词频先验；上下文只按权重调整，不允许单个稀疏Wiki搭配无条件翻盘。
+    // 个人计数为对数增益；高使用次数可保护用户习惯，但不会让罕见候选无限压过整句语言概率。
+    private const val CONTEXT_WEIGHT = 0.60
+    private const val PERSONAL_WEIGHT = 0.35
 }
