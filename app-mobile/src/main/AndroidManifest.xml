@@ -62,6 +62,12 @@
             android:label="@string/fuzzy_pinyin_title"
             android:theme="@style/ErciSettingsTheme" />
 
+        <activity
+            android:name=".ui.voice.VoiceLexiconActivity"
+            android:exported="false"
+            android:label="@string/voice_dictionary_title"
+            android:theme="@style/ErciSettingsTheme" />
+
         <!-- M46：系统分享面板入口，仅主动分享时显示；复用同账号加密连接，不读取剪贴板。 -->
         <activity
             android:name=".ui.link.AccountLinkShareActivity"

@@ -19,6 +19,9 @@ interface IAsrService {
     /** 开始录音监听；同一次绑定内重复调用返回 ERROR_BUSY。 */
     void startListening(IAsrCallback callback);
 
+    /** TinyASR：为本次听写附带本地词典上下文（仅标题/描述/提示，最高优先级标题；空串表示无）。 */
+    void startListeningWithContext(IAsrCallback callback, String title, String description, String caption, float score);
+
     /** 停止录音：把最后一个未完成段送识别，随后回 onFinal 并回 STATE_READY。 */
     void stopListening();
 

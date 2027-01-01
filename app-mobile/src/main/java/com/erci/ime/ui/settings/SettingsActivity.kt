@@ -157,6 +157,13 @@ class SettingsActivity : Activity() {
         )
 
         content.addView(
+            buildActionGroup(palette, R.string.settings_voice_dictionary_title, R.string.settings_voice_dictionary_desc) {
+                startActivity(Intent(this, com.erci.ime.ui.voice.VoiceLexiconActivity::class.java))
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8f).toInt() },
+        )
+
+        content.addView(
             buildActionGroup(palette, R.string.settings_account_link_title, R.string.settings_account_link_desc) {
                 startActivity(Intent(this, com.erci.ime.ui.link.AccountLinkActivity::class.java))
             },
@@ -971,7 +978,7 @@ class SettingsActivity : Activity() {
         const val PAGE_LEXICON = "lexicon"
         const val PAGE_VOICE = "voice"
         const val PAGE_AI = "ai"
-        const val FALLBACK_VERSION = "0.1.66"
+        const val FALLBACK_VERSION = "0.1.67"
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null
         var lexiconPreviewLoading: Boolean = false

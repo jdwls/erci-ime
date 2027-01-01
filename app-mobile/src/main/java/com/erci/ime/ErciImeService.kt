@@ -42,6 +42,8 @@ import com.erci.ime.ui.theme.GlassBackdropDrawable
 import com.erci.ime.ui.theme.ThemePalette
 import com.erci.ime.ui.theme.ThemeRepository
 import com.erci.ime.voice.VoiceController
+import com.erci.engine.VoiceLexiconCorrector
+import com.erci.ime.ui.voice.VoiceLexiconStore
 import com.erci.ime.voice.VoiceOverlayView
 
 /**
@@ -73,6 +75,9 @@ class ErciImeService : InputMethodService() {
     private fun scaled(baseDp: Int): Int = (baseDp * com.erci.ime.ui.KeyboardSizeStore.percent(this) / 100f).toInt()
     private var voiceOverlay: VoiceOverlayView? = null
     private var voiceController: VoiceController? = null
+    private var voiceLexiconCorrector: VoiceLexiconCorrector? = null
+    /** 最近一次稳定终稿，仅内存作下一句上下文提示；不写日志、不自动进入ErciLink历史。 */
+    private var lastVoiceStableText: String = ""
     private var aiPanel: AiPanelView? = null
     private var voiceHoldActive = false
     private var voiceHoldReleasedHide = false
@@ -162,16 +167,20 @@ class ErciImeService : InputMethodService() {
         }
 
         override fun onPartial(text: String) {
-            voiceOverlay?.setPartial(text)
+            // 预览只应用用户显式登记的高权重别名，不做同音猜测，避免字幕闪烁或误改。
+            val shown = voiceLexiconCorrector?.correctPreview(text)?.text ?: text
+            voiceOverlay?.setPartial(shown)
             // M17：实时预览直接写进当前宿主输入框的 composing 区；后续 onFinal commit 替换它。
-            controller?.showVoicePartial(text)
+            controller?.showVoicePartial(shown)
         }
 
         override fun onFinal(text: String) {
             if (text.isEmpty()) return
-            // 保留这段最终文字作为面板字幕，转入“正在转文字/已转成文字”时仍可读；随后立即上屏。
-            voiceOverlay?.setPartial(text)
-            controller?.commitVoiceText(text)
+            // 稳定最终句才应用完整词典规则；随后直接commit整句，不回改已提交文字。
+            val corrected = voiceLexiconCorrector?.correctFinal(text)?.text ?: text
+            if (corrected.isNotEmpty()) lastVoiceStableText = corrected.takeLast(256)
+            voiceOverlay?.setPartial(corrected)
+            controller?.commitVoiceText(corrected)
         }
 
         override fun onError(code: Int, detail: String?) {
@@ -838,7 +847,16 @@ class ErciImeService : InputMethodService() {
         positionVoiceOverlay()
         overlay.showPreparing()
         mainHandler.removeCallbacks(warmVoiceRunnable)
+        prepareVoiceLexicon()
         voice.start()
+    }
+
+    /** 每次新听写读取加密词典一次：构造纯规则器并把小预算上下文交给:asr；明文仅驻留进程RAM。 */
+    private fun prepareVoiceLexicon() {
+        val entries = runCatching { VoiceLexiconStore.load(this) }.getOrDefault(emptyList())
+        voiceLexiconCorrector = VoiceLexiconCorrector(entries)
+        val (title, description, caption) = VoiceLexiconStore.contextFor(this, lastVoiceStableText)
+        voiceController?.setLexiconContext(title, description, caption)
     }
 
     private fun finishVoiceHold() {
@@ -887,6 +905,7 @@ class ErciImeService : InputMethodService() {
                 positionVoiceOverlay()
                 overlay.showPreparing()
                 mainHandler.removeCallbacks(warmVoiceRunnable)
+                prepareVoiceLexicon()
                 voice.start()
             }
         }

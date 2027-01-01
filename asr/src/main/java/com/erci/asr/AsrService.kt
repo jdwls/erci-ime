@@ -16,6 +16,11 @@ import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
+import com.erci.asr.tiny.TinyAsrEngine
+import com.erci.asr.tiny.TinyAsrProtocol
+import com.erci.asr.tiny.TinyAsrSession
+import com.erci.asr.tiny.TinyEvent
+import com.erci.asr.tiny.TinyLexiconContext
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.WaveReader
 import java.util.concurrent.CountDownLatch
@@ -59,6 +64,10 @@ class AsrService : Service() {
 
     @Volatile
     private var engine: AsrEngine? = null
+
+    /** TinyASR中文流式引擎；与旧 Paraformer 互斥，用于快速回退。 */
+    @Volatile
+    private var tinyEngine: TinyAsrEngine? = null
 
     @Volatile
     private var audioRecord: AudioRecord? = null
@@ -105,7 +114,12 @@ class AsrService : Service() {
 
         override fun startListening(cb: IAsrCallback?) {
             if (cb == null) return
-            commandExecutor.execute { startInternal(cb) }
+            commandExecutor.execute { startInternal(cb, TinyLexiconContext()) }
+        }
+
+        override fun startListeningWithContext(cb: IAsrCallback?, title: String?, description: String?, caption: String?, score: Float) {
+            if (cb == null) return
+            commandExecutor.execute { startInternal(cb, TinyLexiconContext(title, description, caption, score)) }
         }
 
         override fun stopListening() {
@@ -161,6 +175,8 @@ class AsrService : Service() {
         }
         engine?.release()
         engine = null
+        tinyEngine?.release()
+        tinyEngine = null
         stopForegroundInternal()
         commandExecutor.shutdownNow()
         decodeExecutor.shutdownNow()
@@ -180,9 +196,14 @@ class AsrService : Service() {
         notifyState(cb, IAsrService.STATE_MODEL_LOADING, "prepare")
 
         val t0 = SystemClock.elapsedRealtime()
-        val loaded = try {
-            AsrEngine.create(this) { done, total ->
-                notifyProgress(cb, done, total)
+        val useTiny = useTinyEngine()
+        try {
+            if (useTiny) {
+                tinyEngine = TinyAsrEngine.create(this)
+                engine = null
+            } else {
+                engine = AsrEngine.create(this) { done, total -> notifyProgress(cb, done, total) }
+                tinyEngine = null
             }
         } catch (e: AsrError) {
             handleLoadFailure(cb, e.code, e.detail)
@@ -191,7 +212,6 @@ class AsrService : Service() {
             handleLoadFailure(cb, IAsrService.ERROR_MODEL_LOAD, "load:" + t.javaClass.simpleName)
             return
         }
-        engine = loaded
         stateAtomic.set(IAsrService.STATE_READY)
         Log.i(AsrConfig.TAG, "state READY load=" + (SystemClock.elapsedRealtime() - t0) + "ms")
         notifyState(cb, IAsrService.STATE_READY, "ready")
@@ -200,6 +220,7 @@ class AsrService : Service() {
 
     private fun handleLoadFailure(cb: IAsrCallback?, code: Int, detail: String) {
         engine = null
+        tinyEngine = null
         stateAtomic.set(IAsrService.STATE_ERROR)
         Log.w(AsrConfig.TAG, "load failed code=" + code + " detail=" + detail)
         notifyState(cb, IAsrService.STATE_ERROR, detail)
@@ -232,7 +253,7 @@ class AsrService : Service() {
         }
     }
 
-    private fun startInternal(cb: IAsrCallback) {
+    private fun startInternal(cb: IAsrCallback, lexicon: TinyLexiconContext) {
         callback = cb
         if (!hasAudioPermission()) {
             notifyError(cb, IAsrService.ERROR_PERMISSION, "permission")
@@ -246,8 +267,10 @@ class AsrService : Service() {
         }
         if (!ensureReadyFor(cb)) return
 
-        val e = engine
-        if (e == null) {
+        val useTiny = useTinyEngine()
+        val old = if (useTiny) null else engine
+        val tiny = if (useTiny) tinyEngine else null
+        if ((useTiny && tiny == null) || (!useTiny && old == null)) {
             notifyError(cb, IAsrService.ERROR_MODEL_MISSING, "model_missing")
             return
         }
@@ -255,10 +278,12 @@ class AsrService : Service() {
         val s = Session(++sessionSeq, cb)
         session = s
         stateAtomic.set(IAsrService.STATE_LISTENING)
-        Log.i(AsrConfig.TAG, "state LISTENING session=" + s.id)
+        Log.i(AsrConfig.TAG, "state LISTENING session=" + s.id + " engine=" + if (useTiny) "tinyasr" else "paraformer")
         notifyState(cb, IAsrService.STATE_LISTENING, "listening")
         startForegroundInternal()
-        val thread = Thread({ recordLoop(s, e) }, "asr-record-" + s.id)
+        val thread = Thread({
+            if (tiny != null) recordLoopTiny(s, tiny, lexicon) else recordLoop(s, old!!)
+        }, "asr-record-" + s.id)
         recordingThread = thread
         thread.start()
     }
@@ -299,7 +324,8 @@ class AsrService : Service() {
         } catch (t: Throwable) {
             Log.w(AsrConfig.TAG, "cancel record: " + t.javaClass.simpleName)
         }
-        joinRecording(1500)
+        // TinyASR 的push可能正在做一次完整上下文重解码；取消仍只等当前调用返回，不调用finish做收尾解码。
+        joinRecording(10_000)
         if (session === s) {
             s.ended = true
             session = null
@@ -324,7 +350,7 @@ class AsrService : Service() {
                 audioRecord?.stop()
             } catch (_: Throwable) {
             }
-            joinRecording(1500)
+            joinRecording(10_000)
             s.ended = true
             session = null
             recordingThread = null
@@ -333,6 +359,8 @@ class AsrService : Service() {
         drainDecodeQueue()
         engine?.release()
         engine = null
+        tinyEngine?.release()
+        tinyEngine = null
         stopForegroundInternal()
         if (stateAtomic.get() != IAsrService.STATE_IDLE) {
             stateAtomic.set(IAsrService.STATE_IDLE)
@@ -479,6 +507,95 @@ class AsrService : Service() {
             }
             audioRecord = null
             submitEnd(s)
+        }
+    }
+
+    /**
+     * TinyASR 原生流式路径：内部 Silero VAD/eou/二遍修正都在原生库中。
+     * commit → 已定稿整句 onFinal；partial(open+tail) → composing onPartial；finish 时只取最终 commit，忽略其后残余 partial。
+     * session只在本录音线程 push/finish/cancel，不与其他线程并发访问 native。
+     */
+    private fun recordLoopTiny(s: Session, e: TinyAsrEngine, lexicon: TinyLexiconContext) {
+        val startedAt = SystemClock.elapsedRealtime()
+        val chunk = FloatArray(AsrConfig.CHUNK_SAMPLES)
+        val shorts = ShortArray(AsrConfig.CHUNK_SAMPLES)
+        var frames = 0L
+        var record: AudioRecord? = null
+        var nativeSession: TinyAsrSession? = null
+        try {
+            nativeSession = e.newSession(lexicon)
+            record = AudioRecord(
+                AsrConfig.AUDIO_SOURCE,
+                AsrConfig.SAMPLE_RATE,
+                AsrConfig.AUDIO_CHANNEL,
+                AsrConfig.AUDIO_ENCODING,
+                AsrConfig.audioBufferBytes(),
+            )
+            if (record.state != AudioRecord.STATE_INITIALIZED) throw AsrError(IAsrService.ERROR_AUDIO, "audio_init")
+            audioRecord = record
+            record.startRecording()
+            Log.i(AsrConfig.TAG, "record started session=" + s.id + " tiny=true")
+            while (!s.stopRequested && !s.cancelRequested) {
+                val n = record.read(shorts, 0, AsrConfig.CHUNK_SAMPLES)
+                if (n < 0) {
+                    if (s.stopRequested || s.cancelRequested) break
+                    throw AsrError(IAsrService.ERROR_AUDIO, "audio_read:" + n)
+                }
+                if (n == 0) continue
+                for (i in 0 until n) chunk[i] = shorts[i] / 32768.0f
+                frames += n
+                val events = nativeSession.push(chunk, 0, n)
+                publishTinyEvents(s, events, includePartial = !s.stopRequested && !s.cancelRequested)
+            }
+            if (s.cancelRequested) {
+                nativeSession.cancel()
+                nativeSession = null
+            } else {
+                // finish会补喂最后不足40ms的样本、final redecode并冻结最终Commit；最终回调不携带尾部partial。
+                val tail = nativeSession.finish()
+                publishTinyEvents(s, tail, includePartial = false)
+                nativeSession.cancel()
+                nativeSession = null
+            }
+            Log.i(AsrConfig.TAG, "record ended session=" + s.id + " tiny=true ms=" + (SystemClock.elapsedRealtime() - startedAt) + " samples=" + frames)
+        } catch (err: AsrError) {
+            s.errorCode = err.code
+            s.errorDetail = err.detail
+            Log.w(AsrConfig.TAG, "record error code=" + err.code + " detail=" + err.detail)
+        } catch (t: Throwable) {
+            s.errorCode = IAsrService.ERROR_AUDIO
+            s.errorDetail = "audio:" + t.javaClass.simpleName
+            Log.w(AsrConfig.TAG, "record error " + t.javaClass.simpleName)
+        } finally {
+            try { nativeSession?.cancel() } catch (_: Throwable) {}
+            try { record?.stop() } catch (_: Throwable) {}
+            try { record?.release() } catch (_: Throwable) {}
+            audioRecord = null
+            submitEnd(s)
+        }
+    }
+
+    /** 不打印识别正文；每句提交时只记录字符数，词典可在后续稳定句上继续处理。 */
+    private fun publishTinyEvents(s: Session, events: List<TinyEvent>, includePartial: Boolean) {
+        for (event in events) {
+            if (s.cancelRequested || s.ended) return
+            when (event) {
+                is TinyEvent.Commit -> {
+                    val text = TinyAsrProtocol.render(event.words)
+                    if (text.isNotEmpty()) {
+                        try { s.callback.onFinal(text) } catch (t: RemoteException) { Log.w(AsrConfig.TAG, "onFinal remote: " + t.javaClass.simpleName) }
+                        Log.i(AsrConfig.TAG, "tiny commit session=" + s.id + " chars=" + text.length)
+                    }
+                }
+                is TinyEvent.Partial -> if (includePartial) {
+                    val text = TinyAsrProtocol.render(event.open, event.tail)
+                    if (text.isNotEmpty()) {
+                        try { s.callback.onPartial(text) } catch (t: RemoteException) { Log.w(AsrConfig.TAG, "onPartial remote: " + t.javaClass.simpleName) }
+                    }
+                }
+                is TinyEvent.Eou -> Log.d(AsrConfig.TAG, "tiny eou p=" + event.probability)
+                is TinyEvent.Replace -> Log.w(AsrConfig.TAG, "tiny replace ignored: tinypar not enabled")
+            }
         }
     }
 
@@ -723,6 +840,10 @@ class AsrService : Service() {
 
     private fun hasAudioPermission(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** 默认 TinyASR 中文；rollback 用 SharedPreferences("erci_asr_engine").engine="paraformer"（:asr 同应用私有存储）。 */
+    private fun useTinyEngine(): Boolean =
+        getSharedPreferences("erci_asr_engine", MODE_PRIVATE).getString("engine", "tinyasr") != "paraformer"
 
     private fun notifyState(cb: IAsrCallback?, newState: Int, detail: String) {
         if (cb == null) return

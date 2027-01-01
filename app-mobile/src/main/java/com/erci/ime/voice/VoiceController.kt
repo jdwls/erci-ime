@@ -56,6 +56,23 @@ class VoiceController(
     var state: State = State.IDLE
         private set
 
+    /** 仅本次本机词典上下文，经Binder传给:asr native偏置；不落盘、不写日志。 */
+    @Volatile private var lexiconTitle: String? = null
+    @Volatile private var lexiconDescription: String? = null
+    @Volatile private var lexiconCaption: String? = null
+    @Volatile private var lexiconScore: Float = 1.5f
+
+    fun setLexiconContext(title: String?, description: String?, caption: String?, score: Float = 1.5f) {
+        lexiconTitle = title?.takeIf { it.isNotBlank() }
+        lexiconDescription = description?.takeIf { it.isNotBlank() }
+        lexiconCaption = caption?.takeIf { it.isNotBlank() }
+        lexiconScore = score
+    }
+
+    private fun startService(svc: IAsrService, callback: IAsrCallback) {
+        svc.startListeningWithContext(callback, lexiconTitle, lexiconDescription, lexiconCaption, lexiconScore)
+    }
+
     private var bound = false
     private var released = false
     private var pendingStart = false
@@ -72,7 +89,7 @@ class VoiceController(
             if (pending) {
                 pendingStart = false
                 // startListening 自身会 prepare；这里直接开录，等待服务的 LISTENING 回调。
-                runCatching { service?.startListening(this@VoiceController) }
+                runCatching { service?.let { startService(it, this@VoiceController) } }
                     .onFailure { Log.w(TAG, "startListening on connect failed (${it.javaClass.simpleName})") }
                 setState(State.LOADING, null)
             } else {
@@ -163,7 +180,7 @@ class VoiceController(
             else -> {
                 pendingStart = false
                 setState(State.LOADING, null)
-                runCatching { svc.startListening(this) }
+                runCatching { startService(svc, this) }
                     .onFailure {
                         Log.w(TAG, "startListening failed (${it.javaClass.simpleName})")
                         setState(State.ERROR, null)
@@ -235,7 +252,7 @@ class VoiceController(
             val mapped = mapState(state)
             if (mapped == State.READY && pendingStart) {
                 pendingStart = false
-                runCatching { service?.startListening(this) }
+                runCatching { service?.let { startService(it, this) } }
                     .onFailure { Log.w(TAG, "deferred startListening failed (${it.javaClass.simpleName})") }
                 setState(State.LISTENING, detail)
             } else {

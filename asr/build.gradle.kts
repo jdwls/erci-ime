@@ -36,4 +36,7 @@ android {
 dependencies {
     // M28 主模型归档仍为 tar.bz2，Android 无内置 bzip2；只加这一个 Apache-2.0 依赖。
     implementation("org.apache.commons:commons-compress:1.26.2")
+    testImplementation("junit:junit:4.13.2")
+    // JVM 单测需要真实 org.json 实现；Android 运行时由系统提供，不打进 APK。
+    testImplementation("org.json:json:20240303")
 }
