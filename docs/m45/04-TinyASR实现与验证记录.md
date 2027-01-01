@@ -63,3 +63,10 @@
 - 词典管理未实现CSV导入导出、误纠反馈入口；自动同音仍可能误伤未列出的普通同音词，故默认关闭且只允许置顶显式开启。明文上下文经Binder到同应用:asr进程RAM，不落盘。
 - 小型语言模型已被用户否决；本版本无LLM/云接口，不删除旧模型，回退为应用私有偏好`erci_asr_engine`=`paraformer`。
 - 模型与pypinyin许可/归属已保留。提交 `51113eb` 已推送 `origin/main`；预览Release发布状态以最终交付说明为准。
+
+## v0.1.68：语音模型信息页同步
+
+- 用户实机截图显示设置→“语音转文字模型”仍是旧Paraformer标题和227.6MB说明，容易误以为TinyASR未启用。修正 `SettingsActivity.buildVoiceModelCard()`：读取与 `:asr` 相同的私有回退偏好，默认展示 **TinyASR 中文 · INT4（官方 zh-Hans，CPU实时流式）**；先明确回退，然后才选旧Paraformer卡。
+- Tiny卡片动态校验 `zh.tzf` 精确49,852,403字节、`silero_vad.onnx` 精确2,204,103字节；就绪时显示中文模型47.5MiB＋VAD2.1MiB＝49.6MiB（二进制MiB），未解压时明确提示“随应用内置，首次键盘显示后解压，无需联网下载”。旧模型文件存在时只附加“仅内部回退开关启用时使用，当前非默认”说明，不再展示为当前引擎。
+- v0.1.68 / versionCode1068，双包构建成功，lint均0 errors/93 warnings；真机 `adb install -r` 成功，设备确认 `versionName=0.1.68 / versionCode=1068`，安装后默认输入法仍为原有小米IME。尝试打开页面截图时无线ADB立即offline且重连被拒，因此该页最终真机截图未取得；页面文字/布局由编译与代码验证，不把截图冒充已复核。
+- v0.1.68真机APK：72,159,313字节，sha256 `A32C48E78DC3DD37A597EE988E1C0BB9AA053BE4B75672B8ACFBC7AE461E6500`；模拟器APK：72,368,376字节，sha256 `0D1C8B48B4BB06AF49F6E057CCADF323148D30656F082D368F87F90878D442C7`。

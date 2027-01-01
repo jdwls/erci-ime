@@ -686,6 +686,9 @@ class SettingsActivity : Activity() {
      * :asr 与设置页同应用数据目录，但识别器只在 :asr 内存中实例化；这里不启动语音、不重算大文件哈希。
      */
     private fun buildVoiceModelCard(palette: ThemePalette): View {
+        // 与 :asr 使用同一个应用私有偏好；默认 TinyASR，旧 Paraformer 仅作回退保留。
+        val tinyActive = getSharedPreferences("erci_asr_engine", MODE_PRIVATE).getString("engine", "tinyasr") != "paraformer"
+        if (tinyActive) return buildTinyVoiceModelCard(palette)
         val dir = File(filesDir, AsrConfig.MODEL_DIR)
         val model = File(dir, AsrConfig.MODEL_FILE)
         val tokens = File(dir, AsrConfig.TOKENS_FILE)
@@ -742,6 +745,61 @@ class SettingsActivity : Activity() {
             setLineSpacing(0f, 1.15f)
             setPadding(0, dp(7f).toInt(), 0, 0)
         })
+        return card
+    }
+
+    /** v0.1.68：如实显示 v0.1.67 起默认启用的 TinyASR 中文引擎及解压状态；不再把旧 Paraformer 当成当前模型。 */
+    private fun buildTinyVoiceModelCard(palette: ThemePalette): View {
+        val dir = File(filesDir, "models/tinyasr")
+        val model = File(dir, "zh.tzf")
+        val vad = File(dir, "silero_vad.onnx")
+        // 与 TinyAsrEngine 的公开模型解包字节数一致，仅作只读本地文件检查，不加载模型、不录音。
+        val modelReady = model.isFile && model.length() == 49_852_403L
+        val vadReady = vad.isFile && vad.length() == 2_204_103L
+        val ready = modelReady && vadReady
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = solidBackground(palette.panelCard, 14f)
+            setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(14f).toInt())
+            contentDescription = getString(R.string.settings_section_voice_model) + "，" +
+                getString(R.string.settings_voice_model_tiny_title) + "，" +
+                getString(if (ready) R.string.settings_voice_model_tiny_ready else R.string.settings_voice_model_tiny_unpacking)
+        }
+        card.addView(TextView(this).apply {
+            text = getString(R.string.settings_voice_model_tiny_title); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(palette.panelText)
+        })
+        card.addView(TextView(this).apply {
+            text = getString(R.string.settings_voice_model_tiny_version); textSize = 12f; setTextColor(palette.panelSecondary)
+            setPadding(0, dp(3f).toInt(), 0, dp(8f).toInt())
+        })
+        card.addView(TextView(this).apply {
+            text = getString(if (ready) R.string.settings_voice_model_tiny_ready else R.string.settings_voice_model_tiny_unpacking)
+            textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(if (ready) palette.success else palette.warning)
+        })
+        if (ready) {
+            card.addView(TextView(this).apply {
+                text = getString(R.string.settings_voice_model_tiny_size,
+                    String.format(Locale.US, "%.1f", model.length() / 1048576.0),
+                    String.format(Locale.US, "%.1f", vad.length() / 1048576.0),
+                    String.format(Locale.US, "%.1f", (model.length() + vad.length()) / 1048576.0))
+                textSize = 12f; setTextColor(palette.panelSecondary); setPadding(0, dp(3f).toInt(), 0, 0)
+            })
+        }
+        card.addView(TextView(this).apply {
+            text = getString(R.string.settings_voice_model_tiny_languages); textSize = 12f; setTextColor(palette.panelSecondary)
+            setLineSpacing(0f, 1.15f); setPadding(0, dp(7f).toInt(), 0, 0)
+        })
+        card.addView(TextView(this).apply {
+            text = getString(R.string.settings_voice_model_tiny_vad); textSize = 12f; setTextColor(palette.panelSecondary)
+            setLineSpacing(0f, 1.15f); setPadding(0, dp(7f).toInt(), 0, 0)
+        })
+        val oldModel = File(File(filesDir, AsrConfig.MODEL_DIR), AsrConfig.MODEL_FILE)
+        if (oldModel.isFile && oldModel.length() > 0L) {
+            card.addView(TextView(this).apply {
+                text = getString(R.string.settings_voice_model_fallback_note); textSize = 11.5f; setTextColor(palette.panelSecondary)
+                setLineSpacing(0f, 1.15f); setPadding(0, dp(10f).toInt(), 0, 0)
+            })
+        }
         return card
     }
 
@@ -978,7 +1036,7 @@ class SettingsActivity : Activity() {
         const val PAGE_LEXICON = "lexicon"
         const val PAGE_VOICE = "voice"
         const val PAGE_AI = "ai"
-        const val FALLBACK_VERSION = "0.1.67"
+        const val FALLBACK_VERSION = "0.1.68"
         val lexiconPreviewLock = Any()
         @Volatile var lexiconPreviewCache: LexiconPreview? = null
         var lexiconPreviewLoading: Boolean = false

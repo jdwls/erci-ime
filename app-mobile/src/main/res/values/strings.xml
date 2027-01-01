@@ -66,6 +66,14 @@
     <string name="settings_section_input">输入法</string>
     <string name="settings_section_lexicon">词库</string>
     <string name="settings_section_voice_model">语音转文字模型</string>
+    <string name="settings_voice_model_tiny_title">TinyASR 中文 · INT4（默认流式引擎）</string>
+    <string name="settings_voice_model_tiny_version">官方中文包 zh-Hans · 设备端 CPU 实时流式推理</string>
+    <string name="settings_voice_model_tiny_ready">中文模型与 VAD 已在本机，可直接使用</string>
+    <string name="settings_voice_model_tiny_unpacking">模型随应用内置；首次显示键盘后自动解压，无需联网下载</string>
+    <string name="settings_voice_model_tiny_size">中文模型 %1$s MiB + Silero VAD %2$s MiB = 解压后 %3$s MiB</string>
+    <string name="settings_voice_model_tiny_languages">TinyASR 官方中文 INT4 模型，用于普通话流式听写；原生输出草稿与句末文字，可配合下方“语音词典”做上下文偏置和确定性纠错。</string>
+    <string name="settings_voice_model_tiny_vad">语音端点检测：TinyASR 内置 Silero ONNX（本地检测说话起止）；音频与识别结果不上传。</string>
+    <string name="settings_voice_model_fallback_note">旧模型回退：Paraformer-zh · int8 ORT（FunASR），仅在内部回退开关启用时使用；当前未作为默认引擎。</string>
     <string name="settings_voice_model_title">Paraformer-zh · int8 ORT（FunASR）</string>
     <string name="settings_voice_model_entry_desc">查看本地语音模型、大小与运行状态</string>
     <string name="settings_lexicon_entry_desc">查看中英文词条数量与真实候选预览</string>
