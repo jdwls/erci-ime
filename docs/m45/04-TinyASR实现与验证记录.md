@@ -1,7 +1,7 @@
 # TinyASR 中文识别 + 本地词典：实现与验证记录
 
 - 日期：2026-01-02
-- 版本：Android v0.1.67 / versionCode 1067（待真机实装验收）
+- 版本：Android v0.1.67 / versionCode 1067（已安装到真实Redmi并完成部分运行时验收；完整真实语音上屏与冷启动定时仍未完成，见下）
 - 方案：[03-TinyASR中文语音与词典实时纠错技术方案.md](03-TinyASR中文语音与词典实时纠错技术方案.md)
 
 ## 已实现
@@ -38,10 +38,28 @@
   - 非空首partial 147–192ms（探针把WAV快于实时灌入，不能直接当真实麦克风延迟）。早期partial从“太平洋。”逐步修正到整句，证明不能对未稳定草稿做同音大改。
   - 官方仓库外现有sherpa测试素材`zh.wav`最终识别：`开放时间早上9点日下午5点。`；增补中文context hint后仍把“到”识别成“日”。说明TinyASR最终准确率确有可能低于Paraformer，context bias也不是强制纠错。
 
-## 尚未完成/风险
+## 真实 Redmi 运行时验收（2026-01-02）
 
-- **Android真机运行未验证**：无线ADB 192.168.0.155:45613多次连接超时，测试期间只列出未操作的模拟器。因此尚未实测Redmi上的APK实装、JNI加载/中文录音上屏、词典加密保存/重启恢复、预热/冷启动/首字幕延迟/内存/耗电。
-- 不得把主机430–668ms加载或147–192ms探针partial写成Redmi实测；须手机恢复连接后完成。
-- 词典管理未实现CSV导入导出、误纠反馈入口；自动同音仍可能误伤未列出的普通同音词，故默认关闭且只允许置顶显式开启。
-- 小型语言模型对比已经被用户否决；本版本没有LLM、没有云接口，也没有删除旧模型或自动降级回Paraformer。回退当前为内部偏好开关。
-- 模型与pypinyin许可/归属已保留。提交和发布状态以最终交付说明为准。
+设备：Redmi 2510DRK44C / Android 17 / HyperOS V816。无线调试换新端点后经 `adb mdns services` 发现并连接，不是模拟器。使用 `adb install -r` 从 v0.1.66 覆盖升级到 v0.1.67（1067），保留原应用数据。
+
+### 已通过
+
+- **安装与版本**：设备 `versionName=0.1.67 / versionCode=1067`；包体72,263,316字节，sha256 `F5DEA998FDFB2ACB83E3CC1BF602E34CD3739B41CC7A07510490FB317D432A2F`。
+- **首次资产解包**：实际生成 `files/models/tinyasr/zh.tzf` 49,852,403字节、`silero_vad.onnx` 2,204,103字节，与内置公开资产精确匹配；APK中确为无后缀解压资产。旧Paraformer三文件仍保留，无数据误删。
+- **TinyASR原生预热**：键盘编辑后 `com.erci.ime:asr` 进程常驻，PID 27548；日志缓冲区未返回应用级计时输出，但原生进程RSS由无到有并维持约170–190MB，随后系统/原生行为回落至约103MB，证明预热绑定与原生加载路径实际运行。不得把PC 430–668ms当作手机冷加载。
+- **热态内存采样**：ASR预热后 `dumpsys meminfo`：**TOTAL PSS 111,193KB、TOTAL RSS 189,868KB**；长按录音期间 `:asr` RSS约198,584KB。仅单次采样，不含耗电、温度和持续5分钟压力。
+- **真实麦克风启动/收尾**：在原默认小米IME下临时切换Erci IME，浏览器地址栏显示Erci键盘；确认RECORD_AUDIO granted。长按宽空格（约2秒）——不是普通点击——`dumpsys activity services` 出现 `AsrService isForeground=true foregroundId=1001 types=0x80`；实机截图语音浮层显示“松手结束/取消/翻译/搜索”。松手后等待，浮层自动隐藏且 `:asr` 仍常驻；没有崩溃/ANR/残留输入文字（纯静音所以合法为空）。
+- **词典UI安全区**：从设置首页滚动进入“语音词典”，返回键/标题在状态栏下，新页正常，无状态栏重叠。
+- **词典加密落盘**：通过Erci键实际录入测试条目 canonical=`ErciLink`、alias=`AirSiLink`、category=`App`（默认置顶、同音关闭），点击保存显示“已加密保存：ErciLink”，列表“共1条/已启用1条”。Root权限不可用，使用 `run-as` 读应用私有 `shared_prefs/erci_voice_lexicon.xml`：约397字符，只有字段`payload_v1`一长串Base64密文，**不包含canonical或alias明文**。
+- **词典重启恢复**：`am force-stop com.erci.ime` 杀主进程及`:asr`；再次启动设置进入语音词典，列表仍显示“共1条”和`ErciLink [置顶] / 别名：AirSiLink · 类别：App`，证明Keystore解密与重载路径实际可用。
+- **恢复现场**：测试后已设回原默认小米输入法，删除仅由本次创建的测试词典加密Prefs文件（开始测量时词典为0条），清理 `/data/local/tmp/erci_zh_test.wav` 与手机临时截图，断开ADB。安装的v0.1.67与旧模型文件保留。
+
+### 尚未验证/不能声称
+
+- **真实语音上屏未验收**：手机处于安静环境，自动朗读尝试用 `tinyplay` 经扬声器回放标准中文WAV失败（shell无权打开 `/dev/snd/pcmC0D0p`）。因此真实麦克风“有声语音→中文partial→最终提交”的端到端尚未有人声输入证据；主机真实WAV解码是当前中文输出证据，不能冒充Redmi语音结果。
+- **冷启动/首字幕/终句延迟未测到有效值**：一次自动冷加载轮询落在非编辑区，`mInputShown=false`且未启动`:asr`，该次数据作废。之后手机进入安全锁屏且自动唤醒立即Dozing，尊重用户锁屏没有尝试绕过。故尚无“冷加载ms / 开口到首partial / 松手到终局上屏”的真机数字。
+- **未验证耗电/温升/连续听写5分钟/内存压力释放**；未验证Android系统杀`:asr`后真实重预热与大负载取消，只完成以上短测和主机free测试。
+- 人工听感上，主机WAV已见TinyASR把“到”识别成“日”且context hint未纠正，说明准确率是风险；正式默认前应补真机A/B。目前默认Tiny是已批准实现，不是已证明准确率胜过Paraformer。
+- 词典管理未实现CSV导入导出、误纠反馈入口；自动同音仍可能误伤未列出的普通同音词，故默认关闭且只允许置顶显式开启。明文上下文经Binder到同应用:asr进程RAM，不落盘。
+- 小型语言模型已被用户否决；本版本无LLM/云接口，不删除旧模型，回退为应用私有偏好`erci_asr_engine`=`paraformer`。
+- 模型与pypinyin许可/归属已保留。提交 `51113eb` 已推送 `origin/main`；预览Release发布状态以最终交付说明为准。
