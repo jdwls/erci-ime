@@ -9,25 +9,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WINDOW_TITLE: &str = "ErciLink · Rust";
-const BG: Color32 = Color32::from_rgb(238, 243, 250);
-const CARD: Color32 = Color32::WHITE;
-const INK: Color32 = Color32::from_rgb(20, 32, 51);
-const MUTED: Color32 = Color32::from_rgb(91, 106, 128);
-const BORDER: Color32 = Color32::from_rgb(220, 229, 241);
-const PRIMARY: Color32 = Color32::from_rgb(23, 105, 224);
-const PRIMARY_DARK: Color32 = Color32::from_rgb(24, 79, 150);
-const TEAL: Color32 = Color32::from_rgb(12, 139, 122);
-const TEAL_DARK: Color32 = Color32::from_rgb(9, 94, 86);
-const MINT: Color32 = Color32::from_rgb(235, 248, 244);
-const SLATE: Color32 = Color32::from_rgb(88, 101, 120);
-const DANGER: Color32 = Color32::from_rgb(190, 49, 60);
-const WARN: Color32 = Color32::from_rgb(154, 92, 12);
+// cutsame 风格：Material 绿色种子 #2F6F4E，近白 surface + 浅绿灰卡片 + 低对比描边。
+const BG: Color32 = Color32::from_rgb(250, 252, 249);
+const CARD: Color32 = Color32::from_rgb(241, 248, 243);
+const INK: Color32 = Color32::from_rgb(25, 32, 28);
+const MUTED: Color32 = Color32::from_rgb(93, 108, 98);
+const BORDER: Color32 = Color32::from_rgb(216, 229, 220);
+const PRIMARY: Color32 = Color32::from_rgb(47, 111, 78);
+const PRIMARY_DARK: Color32 = Color32::from_rgb(28, 82, 57);
+const TEAL: Color32 = Color32::from_rgb(47, 111, 78);
+const TEAL_DARK: Color32 = Color32::from_rgb(25, 86, 60);
+const MINT: Color32 = Color32::from_rgb(219, 242, 225);
+const SLATE: Color32 = Color32::from_rgb(86, 100, 91);
+const DANGER: Color32 = Color32::from_rgb(180, 35, 24);
+const WARN: Color32 = Color32::from_rgb(140, 87, 0);
 
 fn action_button(text: &str, fill: Color32, min_width: f32) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_owned()).size(14.0).strong().color(Color32::WHITE)).fill(fill).corner_radius(9.0).min_size(Vec2::new(min_width, 40.0))
 }
 fn soft_button(text: &str, min_width: f32, min_height: f32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_owned()).size(13.0).strong().color(PRIMARY_DARK)).fill(Color32::from_rgb(235, 243, 255)).corner_radius(8.0).min_size(Vec2::new(min_width, min_height))
+    egui::Button::new(RichText::new(text.to_owned()).size(13.0).strong().color(PRIMARY_DARK)).fill(Color32::from_rgb(223, 239, 227)).corner_radius(8.0).min_size(Vec2::new(min_width, min_height))
 }
 fn compact_button(text: impl Into<String>, fill: Color32, color: Color32) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).size(12.0).strong().color(color)).fill(fill).corner_radius(8.0).min_size(Vec2::new(0.0, 30.0))
@@ -39,10 +40,10 @@ fn titlebar_control(ui: &mut egui::Ui, glyph: TitlebarGlyph) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), egui::Sense::click());
     let close = matches!(glyph, TitlebarGlyph::Close);
     let hover = response.hovered();
-    let fill = if hover { if close { Color32::from_rgb(255, 229, 233) } else { Color32::from_rgb(226, 236, 250) } } else { Color32::TRANSPARENT };
+    let fill = if hover { if close { Color32::from_rgb(255, 229, 225) } else { Color32::from_rgb(225, 239, 228) } } else { Color32::TRANSPARENT };
     ui.painter().rect_filled(rect, 8.0, fill);
     let c = rect.center();
-    let stroke = egui::Stroke::new(1.6, if close && hover { DANGER } else { Color32::from_rgb(78, 95, 119) });
+    let stroke = egui::Stroke::new(1.6, if close && hover { DANGER } else { Color32::from_rgb(73, 91, 80) });
     match glyph {
         TitlebarGlyph::Minimize => { ui.painter().line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)], stroke); }
         TitlebarGlyph::Close => {
@@ -53,11 +54,11 @@ fn titlebar_control(ui: &mut egui::Ui, glyph: TitlebarGlyph) -> egui::Response {
     response
 }
 fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(18.0).inner_margin(18.0).show(ui, add_contents).inner
+    egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(14.0).inner_margin(18.0).show(ui, add_contents).inner
 }
 fn fold_row(ui: &mut egui::Ui, title: &str, open: bool) -> bool {
     let text = format!("{}  ·  {}", title, if open { "点击收起" } else { "点击展开" });
-    ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(text).size(14.0).strong().color(INK)).fill(Color32::from_rgb(242, 247, 253)).corner_radius(12.0)).clicked()
+    ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(text).size(14.0).strong().color(INK)).fill(Color32::from_rgb(239, 246, 240)).corner_radius(10.0)).clicked()
 }
 fn section_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(RichText::new(title).size(18.0).strong().color(INK));
@@ -167,14 +168,25 @@ impl PairingApp {
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = BG;
         visuals.window_fill = BG;
-        visuals.faint_bg_color = Color32::from_rgb(246, 248, 252);
-        visuals.selection.bg_fill = Color32::from_rgb(196, 222, 255);
+        visuals.faint_bg_color = Color32::from_rgb(244, 249, 244);
+        visuals.selection.bg_fill = Color32::from_rgb(196, 231, 205);
         visuals.selection.stroke = egui::Stroke::new(1.0, PRIMARY);
+        visuals.hyperlink_color = PRIMARY;
+        visuals.extreme_bg_color = Color32::from_rgb(245, 249, 245);
         for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active, &mut visuals.widgets.open] {
-            w.corner_radius = egui::CornerRadius::same(8);
+            w.corner_radius = egui::CornerRadius::same(9);
+            w.bg_fill = Color32::from_rgb(242, 248, 243);
+            w.weak_bg_fill = Color32::from_rgb(242, 248, 243);
         }
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(209, 219, 233));
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(153, 187, 230));
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(227, 240, 229);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(227, 240, 229);
+        visuals.widgets.active.bg_fill = Color32::from_rgb(209, 232, 214);
+        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(209, 232, 214);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, INK);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, INK);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, PRIMARY_DARK);
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(213, 226, 216));
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(145, 181, 157));
         cc.egui_ctx.set_visuals(visuals);
         let saved=crate::prefs::RustPrefs::load_default();
         let download_dir=saved.effective_download_dir().to_string_lossy().into_owned();
@@ -364,44 +376,39 @@ impl PairingApp {
 }
 
 impl PairingApp {
-    /// 无边框窗口的自绘标题栏：整条区域可拖动，右上角为自绘窗口控制，状态与品牌合并展示。
+    /// cutsame 风格无边框标题栏：白色 surface、小号绿色品牌标、紧凑状态与轻量窗口按钮。
     fn render_titlebar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let running = self.running();
         let status = self.status.lock().map(|s| s.clone()).unwrap_or_default();
         let status_is_error = status.starts_with("认证未通过") || status.starts_with("启动失败") || status.starts_with("文件发送失败");
         let width = ui.available_width();
-        let bar_size = Vec2::new(width, 88.0);
+        let bar_size = Vec2::new(width, 52.0);
         let rect = egui::Rect::from_min_size(ui.cursor().min, bar_size);
-        // 先登记整个头部的拖动区域；下方 allocate_ui 仅推进一次布局，后绘制的按钮位于上层优先接收点击。
         let drag = ui.interact(rect, ui.id().with("borderless_titlebar_drag"), egui::Sense::click_and_drag());
         if drag.drag_started() && !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let painter = ui.painter();
-        painter.rect_filled(rect, 0.0, Color32::from_rgb(247, 250, 255));
-        painter.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, Color32::from_rgb(225, 233, 244)));
-        // 左侧品牌：蓝色圆形标志 + 名称 + 版本说明。
-        let logo = egui::Rect::from_center_size(egui::pos2(rect.left() + 48.0, rect.center().y), Vec2::new(50.0, 50.0));
-        painter.circle_filled(logo.center(), 25.0, PRIMARY);
-        painter.circle_stroke(logo.center(), 24.0, egui::Stroke::new(1.5, Color32::from_rgb(112, 168, 255)));
-        painter.text(logo.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(27.0), Color32::WHITE);
-        painter.text(rect.left_top() + Vec2::new(86.0, 19.0), egui::Align2::LEFT_TOP, "ErciLink", egui::FontId::proportional(27.0), INK);
-        painter.text(rect.left_top() + Vec2::new(87.0, 51.0), egui::Align2::LEFT_TOP, format!("跨设备加密传输  ·  Rust 原生 v{VERSION}"), egui::FontId::proportional(12.5), MUTED);
-        // 右侧自绘窗口控制与浅色状态胶囊。
-        ui.allocate_ui_with_layout(Vec2::new(width, 88.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(8.0);
+        painter.rect_filled(rect, 0.0, BG);
+        painter.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, Color32::from_rgb(232, 239, 233)));
+        let logo = egui::Rect::from_center_size(egui::pos2(rect.left() + 29.0, rect.center().y), Vec2::new(28.0, 28.0));
+        painter.circle_filled(logo.center(), 14.0, PRIMARY);
+        painter.text(logo.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(16.0), Color32::WHITE);
+        painter.text(egui::pos2(rect.left() + 52.0, rect.center().y), egui::Align2::LEFT_CENTER, "ErciLink", egui::FontId::proportional(15.5), INK);
+        painter.text(egui::pos2(rect.left() + 124.0, rect.center().y + 0.5), egui::Align2::LEFT_CENTER, format!("v{VERSION}"), egui::FontId::proportional(11.5), MUTED);
+        ui.allocate_ui_with_layout(Vec2::new(width, 52.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(6.0);
             let close = titlebar_control(ui, TitlebarGlyph::Close);
             let minimize = titlebar_control(ui, TitlebarGlyph::Minimize);
             if minimize.clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
             if close.on_hover_text("关闭窗口（后台配对继续，可从托盘恢复）").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
             ui.add_space(8.0);
             let (pill_text, pill_fill, pill_ink) = if status_is_error {
-                ("●  需要处理", Color32::from_rgb(255, 235, 237), DANGER)
-            } else if running { ("●  服务运行中", MINT, TEAL_DARK) } else { ("●  尚未连接", Color32::from_rgb(232, 240, 250), PRIMARY_DARK) };
-            // 固定高度胶囊，避免在 right_to_left 布局里被 Frame 拉伸成整条高底块。
-            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(110.0, 32.0), egui::Sense::hover());
-            ui.painter().rect_filled(pill_rect, 16.0, pill_fill);
-            ui.painter().text(pill_rect.center(), egui::Align2::CENTER_CENTER, pill_text, egui::FontId::proportional(12.5), pill_ink);
+                ("●  需要处理", Color32::from_rgb(255, 231, 226), DANGER)
+            } else if running { ("●  运行中", MINT, TEAL_DARK) } else { ("●  未连接", Color32::from_rgb(232, 239, 233), MUTED) };
+            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(88.0, 26.0), egui::Sense::hover());
+            ui.painter().rect_filled(pill_rect, 13.0, pill_fill);
+            ui.painter().text(pill_rect.center(), egui::Align2::CENTER_CENTER, pill_text, egui::FontId::proportional(11.5), pill_ink);
         });
     }
 
@@ -414,9 +421,35 @@ impl PairingApp {
         let status_is_error = status.starts_with("认证未通过") || status.starts_with("启动失败") || status.starts_with("文件发送失败");
         ui.add_space(2.0);
 
+        // ── 本机状态卡：对齐 cutsame 首页顶部的浅绿本机卡（设备名、运行状态、通道说明）──
+        let shown_name = crate::prefs::effective_device_name(&self.device_name);
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(38.0, 38.0), egui::Sense::hover());
+                ui.painter().rect_filled(icon_rect, 11.0, Color32::from_rgb(205, 235, 214));
+                let c = icon_rect.center();
+                ui.painter().rect_stroke(egui::Rect::from_min_max(c + Vec2::new(-10.0, -8.0), c + Vec2::new(10.0, 5.0)), 2.5, egui::Stroke::new(1.6, PRIMARY_DARK), egui::StrokeKind::Inside);
+                ui.painter().line_segment([c + Vec2::new(0.0, 6.0), c + Vec2::new(0.0, 10.0)], egui::Stroke::new(1.6, PRIMARY_DARK));
+                ui.painter().line_segment([c + Vec2::new(-7.0, 11.0), c + Vec2::new(7.0, 11.0)], egui::Stroke::new(1.6, PRIMARY_DARK));
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(format!("{shown_name}（Windows）")).size(15.5).strong().color(INK));
+                    ui.label(RichText::new(if running { "本机加密通道已启动，正在附近寻找同账号设备" } else { "本机已就绪，输入账号密码即可开始自动发现" }).size(12.0).color(MUTED));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::Frame::new().fill(if running { MINT } else { Color32::from_rgb(230, 238, 232) }).corner_radius(12.0).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
+                        ui.label(RichText::new(if running { "运行中" } else { "未启动" }).size(11.5).strong().color(if running { TEAL_DARK } else { MUTED }));
+                    });
+                });
+            });
+            ui.add_space(5.0);
+            ui.label(RichText::new(format!("端到端加密文字与文件  ·  AES-256-GCM  ·  Rust 原生 v{VERSION}")).size(11.5).color(MUTED));
+        });
+        ui.add_space(10.0);
+
         // ── 连接卡片 ──
         card(ui, |ui| {
-            section_header(ui, "连接手机", "同一 Wi-Fi，两端填写相同账号和密码即自动发现并双向认证。无需二维码或相机权限。");
+            section_header(ui, "账号连接", "同一 Wi-Fi，两端填写相同账号和密码即自动发现并双向认证。无需二维码或相机权限。");
             ui.add_space(8.0);
             ui.columns(2, |columns| {
                 columns[0].label(RichText::new("账号").size(12.5).strong().color(MUTED));
@@ -439,7 +472,7 @@ impl PairingApp {
             });
             ui.add_space(6.0);
             let status_color = if status_is_error { DANGER } else if running { TEAL } else { MUTED };
-            egui::Frame::new().fill(Color32::from_rgb(246, 248, 252)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+            egui::Frame::new().fill(Color32::from_rgb(233, 243, 235)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(if status_is_error { "!  当前状态" } else if running { "●  当前状态" } else { "○  当前状态" }).size(12.5).strong().color(status_color));
                     ui.label(RichText::new(&status).size(13.0).color(INK));
@@ -498,7 +531,7 @@ impl PairingApp {
             let incoming = self.received.lock().map(|s| s.clone()).unwrap_or_default();
             if !incoming.is_empty() {
                 ui.add_space(4.0);
-                egui::Frame::new().fill(Color32::from_rgb(239, 246, 255)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::new().fill(Color32::from_rgb(228, 242, 231)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                     ui.label(RichText::new("最近收到").size(11.5).strong().color(PRIMARY_DARK));
                     ui.label(RichText::new(&incoming).size(13.0).color(INK));
                 });
@@ -566,7 +599,7 @@ impl PairingApp {
             let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
             if hovering {
                 ui.add_space(4.0);
-                egui::Frame::new().fill(Color32::from_rgb(232, 242, 255)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::new().fill(Color32::from_rgb(222, 240, 226)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                     ui.label(RichText::new("松开鼠标即可加入加密发送队列").size(13.0).strong().color(PRIMARY_DARK));
                 });
             }
@@ -648,7 +681,7 @@ impl PairingApp {
         ui.add_space(16.0);
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(format!("ErciLink Rust v{VERSION}  ·  本地优先  ·  AES-256-GCM 端到端加密")).size(11.5).color(MUTED));
-            ui.label(RichText::new("尚未对等：旧 Kotlin v1 互通 · 单设备多流加速 · MSI 自动升级").size(11.0).color(Color32::from_rgb(130, 143, 160)));
+            ui.label(RichText::new("尚未对等：旧 Kotlin v1 互通 · 单设备多流加速 · MSI 自动升级").size(11.0).color(Color32::from_rgb(119, 134, 124)));
         });
         ui.add_space(8.0);
     }
@@ -693,7 +726,7 @@ impl eframe::App for PairingApp {
             let grip = egui::Rect::from_min_size(ctx.screen_rect().right_bottom() - Vec2::new(22.0, 22.0), Vec2::new(22.0, 22.0));
             let resize = ui.interact(grip, ui.id().with("borderless_resize_grip"), egui::Sense::drag());
             if resize.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast)); }
-            let stroke = egui::Stroke::new(1.4, Color32::from_rgb(145, 164, 190));
+            let stroke = egui::Stroke::new(1.4, Color32::from_rgb(136, 155, 142));
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("borderless_resize_grip_art")));
             for d in [5.0_f32, 10.0, 15.0] {
                 p.line_segment([grip.right_bottom() - Vec2::new(d, 0.0), grip.right_bottom() - Vec2::new(0.0, d)], stroke);
