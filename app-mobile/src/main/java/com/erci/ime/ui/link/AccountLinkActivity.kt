@@ -8,6 +8,7 @@ import android.content.ServiceConnection
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -16,6 +17,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ProgressBar
@@ -175,6 +177,21 @@ class AccountLinkActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        // targetSdk 35 在 Android 15+ 强制 edge-to-edge，状态栏/挖孔不再自动推开内容；给整页根布局加安全区，返回按钮不再被时间/摄像头挖孔遮住。
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                // 背景仍由 window 渐变铺满整屏，内容根布局避开状态栏、横向挖孔、手势导航与底部导航栏。
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                val legacyTop = maxOf(insets.systemWindowInsetTop, if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.safeInsetTop ?: 0 else 0)
+                @Suppress("DEPRECATION")
+                view.setPadding(insets.systemWindowInsetLeft, legacyTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
+        root.requestApplyInsets()
         if (savedCredentials != null) {
             // 已加密保存过：页面打开时自动恢复配对；若服务已在运行则只附着，不切换为停止。
             window.decorView.post {
