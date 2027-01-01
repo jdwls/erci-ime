@@ -13,6 +13,7 @@ import com.erci.ime.editor.AiReplaceResult
 import com.erci.engine.CandidateOrderer
 import com.erci.engine.ai.AiTextTarget
 import com.erci.ime.memory.UserWordStore
+import com.erci.ime.ui.voice.PersonalContextStore
 
 /**
  * 拼音缓冲状态机（M1）：字母追加 → LexiconProvider（精确前缀，无命中时离线联想）→ 刷新候选；
@@ -138,6 +139,7 @@ class InputController(
         when {
             candidates.isNotEmpty() -> {
                 val chosen = candidates.first()
+                recordPersonalSelection(chosen, null)
                 rememberCandidate(chosen)
                 commitText(chosen)
                 rememberContextWord(chosen)
@@ -595,10 +597,12 @@ class InputController(
             val recalled = userWords.suggest(prefix, MAX_CANDIDATES)
             val learned = if (singleLetter) CandidateOrderer.personalForSingleLetter(recalled, static) else recalled
             val merged = (learned + static).distinct()
+            val signals = PersonalContextStore.signals(keyboardView.context, recentContextWords.lastOrNull(), prefix)
             CandidateOrderer.arrange(
                 merged, exactWords, userWords.usageCounts(),
                 previousWords = recentContextWords.toList(), contextScorer = lexiconProvider.contextScorer(),
                 staticScores = lexiconProvider.currentStaticScores(),
+                personalPairs = signals.pairCounts, personalPinyin = signals.pinyinCounts,
             ).take(MAX_CANDIDATES)
         }
         candidateBar.setPreedit(
@@ -633,6 +637,7 @@ class InputController(
     }
 
     private fun commitCandidate(word: String) {
+        recordPersonalSelection(word, null)
         rememberCandidate(word)
         commitText(word)
         rememberContextWord(word)
@@ -662,6 +667,7 @@ class InputController(
         candidateBar.setPreedit(null)
         candidateBar.setCandidates(next) { word ->
             // M39：联想续写也是主动选词，计入个人词频，记忆页可见并可参与后续置顶。
+            recordPersonalSelection(word, "")
             userWords.learnAssociation(word)
             commitText(word)
             rememberContextWord(word)
@@ -691,6 +697,18 @@ class InputController(
     private fun commitText(text: String) {
         val target = textTarget
         if (target != null) target.append(text) else editorSession.commit(text)
+    }
+
+    /**
+     * 个人自适应加密小统计：只记人工/空格接受的中文候选及当时有效的前词/拼音。
+     * association 时可传 pinyinOverride=null；安全域/英文/面板捕获/语音不学习。
+     */
+    private fun recordPersonalSelection(word: String, pinyinOverride: String?) {
+        if (secure || english || textTarget != null) return
+        if (word.length !in 1..16 || !word.all(::isHan)) return
+        val typed = pinyinOverride ?: buffer.toString().takeIf { it.length in 1..32 && it.all { c -> c in 'a'..'z' } }
+        runCatching { PersonalContextStore.learn(keyboardView.context, recentContextWords.lastOrNull(), typed, word) }
+            .onFailure { Log.w(TAG, "personal context learn unavailable (${it.javaClass.simpleName})") }
     }
 
     /** 只把已上屏的中文候选记作后续词上下文；非中文/普通字母/标点或面板文本会断开上下文。 */

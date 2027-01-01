@@ -19,11 +19,25 @@ object CandidateOrderer {
         previousWords: List<String> = emptyList(),
         contextScorer: ContextLanguageScorer? = null,
         staticScores: Map<String, Double> = emptyMap(),
+        personalPairs: Map<String, Int> = emptyMap(),
+        personalPinyin: Map<String, Int> = emptyMap(),
     ): List<String> {
         val unique = candidates.distinct()
         if (unique.isEmpty()) return emptyList()
-        fun personalOrder(words: List<String>): List<String> =
-            if (usageCounts.isEmpty()) words else words.sortedWith(compareByDescending<String> { usageCounts[it] ?: 0 })
+        val hasPairContext = previousWords.isNotEmpty() && personalPairs.isNotEmpty()
+        val hasPinyinContext = personalPinyin.isNotEmpty()
+        fun personalScore(word: String): Double {
+            val global = if (usageCounts.isEmpty()) 0.0 else GLOBAL_USAGE_WEIGHT * kotlin.math.ln(1.0 + (usageCounts[word] ?: 0))
+            val pair = if (hasPairContext) PAIR_WEIGHT * kotlin.math.ln(1.0 + (personalPairs[word] ?: 0)) else 0.0
+            val typed = if (hasPinyinContext) PINYIN_PREFERENCE_WEIGHT * kotlin.math.ln(1.0 + (personalPinyin[word] ?: 0)) else 0.0
+            return global + pair + typed
+        }
+        fun personalOrder(words: List<String>): List<String> {
+            if (usageCounts.isEmpty() && !hasPairContext && !hasPinyinContext) return words
+            return words.withIndex().sortedWith(
+                compareByDescending<IndexedValue<String>> { personalScore(it.value) }.thenBy { it.index },
+            ).map { it.value }
+        }
         // v0.1.69：上下文模型只能在既有组内重排，不能跨精确整词/更长前缀的防劫持边界。
         // 保留静态/个人原有次序为轻量先验，避免两候选条件概率都很低时被完全洗牌。
         fun contextualOrder(words: List<String>): List<String> {
@@ -38,9 +52,8 @@ object CandidateOrderer {
                 val lp = contextScorer.scoreNext(word, previousWords) ?: continue
                 val freq = staticScores[word] ?: continue
                 if (!lp.isFinite() || !freq.isFinite() || freq <= 0.0) continue
-                val personal = if (usageCounts.isEmpty()) 0.0 else PERSONAL_WEIGHT * kotlin.math.ln(1.0 + (usageCounts[word] ?: 0))
                 indices += index
-                scored += index to (kotlin.math.ln(freq) + personal + CONTEXT_WEIGHT * lp)
+                scored += index to (kotlin.math.ln(freq) + personalScore(word) + CONTEXT_WEIGHT * lp)
             }
             if (scored.size < 2) return words
             val ordered = scored.sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { it.first })
@@ -55,5 +68,7 @@ object CandidateOrderer {
     // 通用词频来自现有Frost词库，是通用词频先验；上下文只按权重调整，不允许单个稀疏Wiki搭配无条件翻盘。
     // 个人计数为对数增益；高使用次数可保护用户习惯，但不会让罕见候选无限压过整句语言概率。
     private const val CONTEXT_WEIGHT = 0.60
-    private const val PERSONAL_WEIGHT = 0.35
+    private const val GLOBAL_USAGE_WEIGHT = 0.35
+    private const val PAIR_WEIGHT = 0.50
+    private const val PINYIN_PREFERENCE_WEIGHT = 0.25
 }

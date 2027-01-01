@@ -151,6 +151,23 @@ class ContextNgramModelTest {
         assertEquals(listOf("123", "做", "OK"), rescorer.rescore(listOf("123", "做", "OK")).words)
     }
 
+    @Test fun `personal pair and exact-pinyin selections are bounded bonuses without model context`() {
+        val candidates = listOf("很好", "天气")
+        // Without personal signals or a model the static order is never changed.
+        assertEquals(candidates, CandidateOrderer.arrange(candidates, candidates.toSet(), emptyMap()))
+        val learnedPair = CandidateOrderer.arrange(
+            candidates, candidates.toSet(), emptyMap(), listOf("今天"), null, emptyMap(),
+            personalPairs = mapOf("天气" to 8), personalPinyin = mapOf("天气" to 5, "很好" to 1),
+        )
+        assertEquals(listOf("天气", "很好"), learnedPair)
+        // A large static frequency + explicit global usage keeps a familiar candidate protected.
+        val protected = CandidateOrderer.arrange(
+            candidates, candidates.toSet(), mapOf("很好" to 50), listOf("今天"), null,
+            staticScores = mapOf("很好" to 500000.0, "天气" to 5.0), personalPairs = mapOf("天气" to 1),
+        )
+        assertEquals(listOf("很好", "天气"), protected)
+    }
+
     @Test fun `malformed and truncated model is rejected not trusted`() {
         assertThrows(IllegalArgumentException::class.java) { ContextNgramModel.fromBytesForTest(bytes("BADMAGIC".toByteArray())) }
         val good = bytes()
