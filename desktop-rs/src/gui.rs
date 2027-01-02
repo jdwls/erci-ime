@@ -69,14 +69,21 @@ fn section_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 static GUI_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 static TRAY_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TRAY_CLIP_REQUESTED: AtomicBool = AtomicBool::new(false);
+static TRAY_SCREENSHOT_REQUESTED: AtomicBool = AtomicBool::new(false);
 const TRAY_SHOW_ID: &str = "erci-rust-tray-show";
 const TRAY_CLIP_ID: &str = "erci-rust-tray-clipboard";
+const TRAY_SCREENSHOT_ID: &str = "erci-rust-tray-screenshot";
 const TRAY_QUIT_ID: &str = "erci-rust-tray-quit";
 
-struct TrayState { _icon: TrayIcon, _show: MenuItem, _clip: MenuItem, _quit: MenuItem }
+struct TrayState { _icon: TrayIcon, _show: MenuItem, _clip: MenuItem, _shot: MenuItem, _quit: MenuItem }
 #[derive(Clone,Copy,PartialEq,Eq)] enum Page { Files, Clipboard, Screenshot, Settings }
 enum OcrUiState { Idle, Running(std::sync::mpsc::Receiver<Result<String,String>>), Done(String), Failed(String) }
+#[derive(Clone,Copy,PartialEq,Eq)] enum ShotTool { Select, Rect, Arrow, Pen, Mosaic }
 struct ScreenshotEditor {
+    tool: ShotTool,
+    shapes: Vec<crate::screenshot::ShotShape>,
+    redo: Vec<crate::screenshot::ShotShape>,
+    current: Option<crate::screenshot::ShotShape>,
     capture: crate::screenshot::ScreenCapture,
     texture: egui::TextureHandle,
     drag_start: Option<[u32;2]>,
@@ -92,8 +99,9 @@ fn make_tray() -> Option<TrayState> {
     let menu=Menu::new();
     let show=MenuItem::with_id(TRAY_SHOW_ID,"打开 ErciLink 主窗口",true,None);
     let clip=MenuItem::with_id(TRAY_CLIP_ID,"打开剪贴板小窗",true,None);
+    let shot=MenuItem::with_id(TRAY_SCREENSHOT_ID,"截图 OCR",true,None);
     let quit=MenuItem::with_id(TRAY_QUIT_ID,"退出 ErciLink",true,None);
-    if menu.append(&show).is_err() || menu.append(&clip).is_err() || menu.append(&quit).is_err() { return None; }
+    if menu.append(&show).is_err() || menu.append(&clip).is_err() || menu.append(&shot).is_err() || menu.append(&quit).is_err() { return None; }
     // 32x32 自绘蓝色圆底白E图标；不依赖外部资源文件。
     let mut rgba=vec![0u8;32*32*4];
     for y in 0..32u32 { for x in 0..32u32 {
@@ -106,7 +114,7 @@ fn make_tray() -> Option<TrayState> {
     let mut builder=TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("ErciLink Rust · 加密互联后台服务");
     if let Ok(icon)=tray_icon::Icon::from_rgba(rgba,32,32){ builder=builder.with_icon(icon); }
     let icon=builder.build().ok()?;
-    let show_id=show.id().clone(); let clip_id=clip.id().clone(); let quit_id=quit.id().clone();
+    let show_id=show.id().clone(); let clip_id=clip.id().clone(); let shot_id=shot.id().clone(); let quit_id=quit.id().clone();
     // 托盘事件可能发生在窗口隐藏/UI暂停时：原生回调直接恢复窗口或投递正常退出消息，不依赖egui轮询。
     TrayIconEvent::set_event_handler(Some(Box::new(move |event| {
         if matches!(event,TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}|TrayIconEvent::DoubleClick{button:MouseButton::Left,..}) {
@@ -119,12 +127,15 @@ fn make_tray() -> Option<TrayState> {
         } else if event.id==clip_id {
             TRAY_CLIP_REQUESTED.store(true,Ordering::SeqCst);
             #[cfg(windows)] { let _=crate::instance::show_window_title(WINDOW_TITLE); }
+        } else if event.id==shot_id {
+            TRAY_SCREENSHOT_REQUESTED.store(true,Ordering::SeqCst);
+            #[cfg(windows)] { let _=crate::instance::show_window_title(WINDOW_TITLE); }
         } else if event.id==quit_id {
             TRAY_EXIT_REQUESTED.store(true,Ordering::SeqCst);
             #[cfg(windows)] { let _=crate::instance::post_close_title(WINDOW_TITLE); }
         }
     })));
-    Some(TrayState{_icon:icon,_show:show,_clip:clip,_quit:quit})
+    Some(TrayState{_icon:icon,_show:show,_clip:clip,_shot:shot,_quit:quit})
 }
 
 pub fn run(activated: Arc<std::sync::atomic::AtomicBool>) -> eframe::Result<()> {
@@ -194,6 +205,7 @@ struct PairingApp {
     last_toast_key: String,
     toast_place_frames: u8,
     hotkey_spec: String,
+    screenshot_hotkey: String,
     hotkey_note: String,
     incoming_notice: Arc<Mutex<IncomingNotice>>,
     pending_target_choice: Vec<std::path::PathBuf>,
@@ -250,13 +262,14 @@ impl PairingApp {
             None=>(String::new(),String::new()),
         };
         let hotkey_spec=saved.clipboard_hotkey.clone().unwrap_or_else(||"Ctrl+Alt+V".into());
-        let hotkey_note=match crate::global_hotkey::apply(&hotkey_spec){Ok(())=>format!("全局快捷键已启用：{hotkey_spec}"),Err(e)=>e};
+        let screenshot_hotkey=saved.screenshot_hotkey.clone().unwrap_or_else(||"Ctrl+Alt+S".into());
+        let hotkey_note=match crate::global_hotkey::apply_all(&hotkey_spec,&screenshot_hotkey){Ok(())=>format!("全局热键已启用：剪贴板 {hotkey_spec}；截图 {}",if screenshot_hotkey.is_empty(){"已禁用"}else{&screenshot_hotkey}),Err(e)=>e};
         let mut app=Self { account: saved_account, password: saved_password, error: load_error,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("自动同步默认关闭；开启后仅非敏感单条纯文本自动加密发送到全部在线设备，并加密保存在软件目录 information\\clipboard。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false,
-            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), clip_search: String::new(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None, screenshot: None, screenshot_capture_pending: false, screenshot_capture_at: None, screenshot_capture_rx: None };
+            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), clip_search: String::new(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, screenshot_hotkey, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None, screenshot: None, screenshot_capture_pending: false, screenshot_capture_at: None, screenshot_capture_rx: None };
         crate::logging::info(&format!("clipboard encrypted store loaded entries={}",app.clip_history.len()));
         // 载入时已过滤应用自身说明文字；立即原子重写，清除旧版本误收集的说明记录，不写明文。
         if let Err(e)=app.clip_history.save_default(){crate::logging::warn(&format!("clipboard history cleanup save failed: {e}"));}
@@ -375,6 +388,10 @@ impl PairingApp {
         if TRAY_EXIT_REQUESTED.swap(false,Ordering::SeqCst) { self.allow_exit=true; self.stop(); }
         let hotkey=crate::global_hotkey::take_triggered();
         if TRAY_CLIP_REQUESTED.swap(false,Ordering::SeqCst) || hotkey { self.open_clipboard_popup(ctx); }
+        if TRAY_SCREENSHOT_REQUESTED.swap(false,Ordering::SeqCst) || crate::global_hotkey::take_screenshot_triggered() {
+            // v0.1.73：从任意前台/托盘触发；先复位到主窗口尺寸语义，隐藏自身后抓屏，退出恢复原主窗。
+            if self.screenshot.is_none() && !self.screenshot_capture_pending { self.show_window(ctx); self.request_screenshot(ctx); }
+        }
     }
     fn open_clipboard_popup(&mut self,ctx:&egui::Context){ if !self.pending_target_choice.is_empty(){return;} self.clipboard_popup=true; self.clip_search.clear(); self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,386.0))); self.popup_placement=Some((390,386)); self.position_popup_frames=4; }
     /// 点剪贴板小窗的×：只关闭小窗并回到后台托盘，不显示/唤起主窗口；“返回主窗口”按钮才切换到主界面。
@@ -445,7 +462,7 @@ impl PairingApp {
     }
 
     fn persist_preferences(&mut self) {
-        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst)),device_name:Some(crate::prefs::effective_device_name(&self.device_name)),protected_credentials:self.protected_credentials.clone(),clipboard_hotkey:Some(self.hotkey_spec.clone())};
+        let prefs=crate::prefs::RustPrefs{download_dir:Some(self.download_dir.trim().to_string()),clipboard_auto:Some(self.clip_sync.enabled()),history_enabled:Some(self.history_enabled.load(Ordering::SeqCst)),device_name:Some(crate::prefs::effective_device_name(&self.device_name)),protected_credentials:self.protected_credentials.clone(),clipboard_hotkey:Some(self.hotkey_spec.clone()),screenshot_hotkey:Some(self.screenshot_hotkey.clone())};
         self.prefs_note=match prefs.save_default(){Ok(())=>format!("设置已保存到软件目录 information\\config；账号密码由 DPAPI 加密"),Err(e)=>{crate::logging::error(&format!("save prefs failed: {e}"));format!("本机设置保存失败：{e}")}};
         crate::logging::info("preferences saved");
     }
@@ -639,7 +656,7 @@ impl PairingApp {
     }
 
     fn screenshot_region(&self)->Option<crate::screenshot::ScreenCapture>{
-        let ed=self.screenshot.as_ref()?; match ed.selection{Some([x,y,w,h])=>ed.capture.crop(x,y,w,h).ok(),None=>Some(ed.capture.clone())}
+        let ed=self.screenshot.as_ref()?; let rendered=ed.capture.with_annotations(&ed.shapes).ok()?; match ed.selection{Some([x,y,w,h])=>rendered.crop(x,y,w,h).ok(),None=>Some(rendered)}
     }
 
     fn poll_screenshot_ocr(&mut self){
@@ -648,7 +665,7 @@ impl PairingApp {
     }
 
     fn render_screenshot_editor(&mut self,ctx:&egui::Context){
-        let mut trigger_ocr=false; let mut action_copy_text=false; let mut action_save=false; let mut action_copy_image=false; let mut action_exit=false; let mut action_again=false;
+        let mut trigger_ocr=false; let mut action_copy_text=false; let mut action_save=false; let mut action_copy_image=false; let mut action_exit=false; let mut action_again=false; let mut action_undo=false; let mut action_redo=false;
         let mut screen_rect=egui::Rect::NOTHING;
         if let Some(ed)=self.screenshot.as_mut(){
             egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(egui::Margin::same(0))).show(ctx,|ui|{
@@ -657,21 +674,34 @@ impl PairingApp {
                 ui.painter().image(ed.texture.id(),screen_rect,full,Color32::WHITE);
                 let hit=ui.interact(screen_rect,ui.id().with("screenshot_select_surface"),egui::Sense::click_and_drag());
                 let to_px=|p:egui::Pos2|->[u32;2]{let nx=((p.x-screen_rect.left())/screen_rect.width()).clamp(0.0,1.0);let ny=((p.y-screen_rect.top())/screen_rect.height()).clamp(0.0,1.0);[(nx*ed.capture.width as f32).round() as u32,(ny*ed.capture.height as f32).round() as u32]};
-                if hit.drag_started(){if let Some(p)=hit.interact_pointer_pos(){ed.drag_start=Some(to_px(p));ed.drag_points=Some((p,p));ed.selection=None;ed.ocr=OcrUiState::Idle;ed.save_note=None;}}
-                if hit.dragged(){if let Some(p)=hit.interact_pointer_pos(){if let Some((a,_))=ed.drag_points{ed.drag_points=Some((a,p));}ed.last_pointer=p;}}
-                if hit.drag_stopped(){if let (Some([sx,sy]),Some((_,p)))= (ed.drag_start,ed.drag_points){let e=to_px(p);let x0=sx.min(e[0]).min(ed.capture.width);let y0=sy.min(e[1]).min(ed.capture.height);let x1=sx.max(e[0]).min(ed.capture.width);let y1=sy.max(e[1]).min(ed.capture.height);if x1.saturating_sub(x0)>=6 && y1.saturating_sub(y0)>=6{ed.selection=Some([x0,y0,x1-x0,y1-y0]);trigger_ocr=true;}else{ed.save_note=Some("选区太小，请拖动框选一块区域".into());}}ed.drag_points=None;ed.drag_start=None;}
+                let mut shape_color=[37,148,92,255];
+                if ed.tool==ShotTool::Rect {shape_color=[239,68,68,255];} else if ed.tool==ShotTool::Arrow {shape_color=[245,158,11,255];} else if ed.tool==ShotTool::Pen {shape_color=[239,68,68,255];}
+                if hit.drag_started(){if let Some(p)=hit.interact_pointer_pos(){
+                    if ed.tool==ShotTool::Select {ed.drag_start=Some(to_px(p));ed.drag_points=Some((p,p));ed.selection=None;ed.ocr=OcrUiState::Idle;ed.save_note=None;}
+                    else if let Some([sx0,sy0,sw,sh])=ed.selection {let q=to_px(p);if q[0]>=sx0&&q[0]<=sx0+sw&&q[1]>=sy0&&q[1]<=sy0+sh {let kind=match ed.tool{ShotTool::Rect=>crate::screenshot::ShapeKind::Rect,ShotTool::Arrow=>crate::screenshot::ShapeKind::Arrow,ShotTool::Pen=>crate::screenshot::ShapeKind::Pen,_=>crate::screenshot::ShapeKind::Mosaic};ed.current=Some(crate::screenshot::ShotShape{kind,points:vec![(q[0],q[1])],color:shape_color,thickness:if kind==crate::screenshot::ShapeKind::Mosaic{16}else{4}});}}
+                }}
+                if hit.dragged(){if let Some(p)=hit.interact_pointer_pos(){if ed.tool==ShotTool::Select {if let Some((a,_))=ed.drag_points{ed.drag_points=Some((a,p));}}else if let Some(cur)=ed.current.as_mut(){let q=to_px(p);if cur.kind==crate::screenshot::ShapeKind::Pen {if cur.points.last().map(|l|(l.0 as i32-q[0] as i32).abs()+(l.1 as i32-q[1] as i32).abs()>=3).unwrap_or(true){cur.points.push((q[0],q[1]));}}else if cur.points.len()==1{cur.points.push((q[0],q[1]));}else{cur.points[1]=(q[0],q[1]);}}ed.last_pointer=p;}}
+                if hit.drag_stopped(){if ed.tool==ShotTool::Select {if let (Some([sx,sy]),Some((_,p)))= (ed.drag_start,ed.drag_points){let e=to_px(p);let x0=sx.min(e[0]).min(ed.capture.width);let y0=sy.min(e[1]).min(ed.capture.height);let x1=sx.max(e[0]).min(ed.capture.width);let y1=sy.max(e[1]).min(ed.capture.height);if x1.saturating_sub(x0)>=6 && y1.saturating_sub(y0)>=6{ed.selection=Some([x0,y0,x1-x0,y1-y0]);ed.tool=ShotTool::Select;ed.ocr=OcrUiState::Idle;}else{ed.save_note=Some("选区太小，请拖动框选一块区域".into());}}ed.drag_points=None;ed.drag_start=None;}else if let Some(cur)=ed.current.take(){if cur.points.len()>=2{ed.shapes.push(cur);ed.redo.clear();ed.ocr=OcrUiState::Idle;}}}
                 // 将当前选择（或正在拖动的框）之外的区域压暗；图片坐标映射回当前窗口逻辑坐标。
                 let sx=|x:u32|screen_rect.left()+x as f32/ed.capture.width as f32*screen_rect.width(); let sy=|y:u32|screen_rect.top()+y as f32/ed.capture.height as f32*screen_rect.height();
                 let sel=if let Some([x,y,w,h])=ed.selection{Some(egui::Rect::from_min_max(egui::pos2(sx(x),sy(y)),egui::pos2(sx(x+w),sy(y+h))))}else if let Some((a,b))=ed.drag_points{Some(egui::Rect::from_two_pos(a,b))}else{None};
                 let dim=Color32::from_black_alpha(150);
-                if let Some(r)=sel{let r=r.intersect(screen_rect);ui.painter().rect_filled(egui::Rect::from_min_max(screen_rect.min,egui::pos2(screen_rect.max.x,r.min.y)),0.0,dim);ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(screen_rect.min.x,r.max.y),screen_rect.max),0.0,dim);ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(screen_rect.min.x,r.min.y),egui::pos2(r.min.x,r.max.y)),0.0,dim);ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.max.x,r.min.y),egui::pos2(screen_rect.max.x,r.max.y)),0.0,dim);ui.painter().rect_stroke(r,0.0,egui::Stroke::new(2.0,Color32::from_rgb(63,198,124)),egui::StrokeKind::Outside);}else{ui.painter().rect_filled(screen_rect,0.0,Color32::from_black_alpha(55));}
+                if let Some(r)=sel{let r=r.intersect(screen_rect);for a in [egui::Rect::from_min_max(screen_rect.min,egui::pos2(screen_rect.max.x,r.min.y)),egui::Rect::from_min_max(egui::pos2(screen_rect.min.x,r.max.y),screen_rect.max),egui::Rect::from_min_max(egui::pos2(screen_rect.min.x,r.min.y),egui::pos2(r.min.x,r.max.y)),egui::Rect::from_min_max(egui::pos2(r.max.x,r.min.y),egui::pos2(screen_rect.max.x,r.max.y))]{ui.painter().rect_filled(a,0.0,dim);}ui.painter().rect_stroke(r,0.0,egui::Stroke::new(2.0,Color32::from_rgb(63,198,124)),egui::StrokeKind::Outside);}else{ui.painter().rect_filled(screen_rect,0.0,Color32::from_black_alpha(55));}
+                let draw_shape=|ui:&egui::Ui,shape:&crate::screenshot::ShotShape|{if shape.points.len()<2{return}let col=Color32::from_rgba_unmultiplied(shape.color[0],shape.color[1],shape.color[2],255);let a=egui::pos2(sx(shape.points[0].0),sy(shape.points[0].1));let b=egui::pos2(sx(shape.points[1].0),sy(shape.points[1].1));let stroke=egui::Stroke::new((shape.thickness as f32*0.7).max(2.0),col);match shape.kind{crate::screenshot::ShapeKind::Rect=>{ui.painter().rect_stroke(egui::Rect::from_two_pos(a,b),0.0,stroke,egui::StrokeKind::Middle);},crate::screenshot::ShapeKind::Arrow=>{ui.painter().line_segment([a,b],stroke);let d=b-a;let l=d.length().max(1.0);let head=(l*0.22).clamp(12.0,48.0);for sign in [-1.0f32,1.0]{let ang=0.52*sign;let u=egui::vec2(-d.x*ang.cos()-d.y*ang.sin(),d.x*ang.sin()-d.y*ang.cos())/l;ui.painter().line_segment([b,b+u*head],stroke);}},crate::screenshot::ShapeKind::Pen=>{for pair in shape.points.windows(2){ui.painter().line_segment([egui::pos2(sx(pair[0].0),sy(pair[0].1)),egui::pos2(sx(pair[1].0),sy(pair[1].1))],stroke);}},crate::screenshot::ShapeKind::Mosaic=>{let rr=egui::Rect::from_two_pos(a,b);ui.painter().rect_filled(rr,0.0,Color32::from_rgb(86,100,91));for k in 1..6{let x=rr.left()+(rr.width()*k as f32/6.0);ui.painter().line_segment([egui::pos2(x,rr.top()),egui::pos2(x,rr.bottom())],egui::Stroke::new(1.0,Color32::from_rgb(130,145,135)));let y=rr.top()+rr.height()*k as f32/6.0;ui.painter().line_segment([egui::pos2(rr.left(),y),egui::pos2(rr.right(),y)],egui::Stroke::new(1.0,Color32::from_rgb(130,145,135)));}}}};
+                for shape in ed.shapes.iter().chain(ed.current.iter()){draw_shape(ui,shape);}
             });
         }
         let Some(ed)=self.screenshot.as_mut() else{return};
         // 顶部工具条；按钮位于覆盖层同级Area，优先接收点击。
         egui::Area::new(egui::Id::new("screenshot_toolbar")).anchor(egui::Align2::CENTER_TOP,Vec2::new(0.0,14.0)).order(egui::Order::Foreground).show(ctx,|ui|{
             egui::Frame::new().fill(Color32::from_rgb(24,34,28)).corner_radius(12.0).inner_margin(10.0).show(ui,|ui|{ui.horizontal(|ui|{
-                ui.label(RichText::new(if ed.selection.is_some(){"已选区 · 自动OCR"}else{"拖动鼠标框选要识别的区域"}).size(13.0).strong().color(Color32::WHITE));
+                ui.label(RichText::new(if ed.selection.is_some(){"已固定选区 · 选择工具标注或点OCR"}else{"拖动鼠标框选区域"}).size(13.0).strong().color(Color32::WHITE));
+                if ed.selection.is_some(){
+                    for (tool,label) in [(ShotTool::Select,"框选"),(ShotTool::Rect,"矩形"),(ShotTool::Arrow,"箭头"),(ShotTool::Pen,"画笔"),(ShotTool::Mosaic,"马赛克")]{let active=ed.tool==tool;if ui.add(compact_button(label,if active{Color32::from_rgb(47,111,78)}else{Color32::from_rgb(41,57,48)},Color32::WHITE)).clicked(){ed.tool=tool;}}
+                    if ui.add_enabled(!ed.shapes.is_empty(),compact_button("撤销",Color32::from_rgb(55,75,64),Color32::WHITE)).clicked(){action_undo=true;}
+                    if ui.add_enabled(!ed.redo.is_empty(),compact_button("重做",Color32::from_rgb(55,75,64),Color32::WHITE)).clicked(){action_redo=true;}
+                    if ui.add(compact_button("识别 OCR",Color32::from_rgb(47,111,78),Color32::WHITE)).clicked(){trigger_ocr=true;}
+                }
                 if ui.add(compact_button("重新截图",Color32::from_rgb(55,75,64),Color32::WHITE)).clicked(){action_again=true;}
                 if ui.add(compact_button("保存截图",Color32::from_rgb(47,111,78),Color32::WHITE)).clicked(){action_save=true;}
                 if ui.add(compact_button("复制图片",Color32::from_rgb(55,75,64),Color32::WHITE)).clicked(){action_copy_image=true;}
@@ -683,7 +713,7 @@ impl PairingApp {
             egui::Frame::new().fill(Color32::from_rgb(247,250,247)).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(12.0).inner_margin(12.0).show(ui,|ui|{
                 ui.set_width(380.0);
                 match &mut ed.ocr{
-                    OcrUiState::Idle=>{ui.label(RichText::new("OCR 识别结果").size(13.0).strong().color(PRIMARY_DARK));ui.label(RichText::new("拖动框选后自动识别，无需再点按钮。").size(12.0).color(MUTED));},
+                    OcrUiState::Idle=>{if ed.selection.is_some(){ui.label(RichText::new("可先标注，再点顶部“识别 OCR”。").size(12.0).color(MUTED));}else{ui.label(RichText::new("拖动鼠标选择截图区域").size(12.0).color(MUTED));}},
                     OcrUiState::Running(_)=>{ui.horizontal(|ui|{ui.spinner();ui.label(RichText::new("正在识别选区文字…").size(13.0).strong().color(PRIMARY_DARK));});},
                     OcrUiState::Failed(e)=>{ui.label(RichText::new("OCR识别失败").size(13.0).strong().color(DANGER));ui.label(RichText::new(e.as_str()).size(11.5).color(WARN));},
                     OcrUiState::Done(text)=>{ui.horizontal(|ui|{ui.label(RichText::new("OCR 识别结果（可编辑）").size(13.0).strong().color(PRIMARY_DARK));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add(compact_button("复制文字",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){action_copy_text=true;}});});ui.add_space(4.0);ui.add(egui::TextEdit::multiline(text).desired_rows(7).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));},
@@ -691,7 +721,9 @@ impl PairingApp {
                 if let Some(note)=&ed.save_note{ui.add_space(4.0);ui.label(RichText::new(note.as_str()).size(11.5).color(PRIMARY_DARK));}
             });
         });
-        if trigger_ocr{if let Some(ed)=self.screenshot.as_ref(){if let Some([x,y,w,h])=ed.selection{if let Ok(crop)=ed.capture.crop(x,y,w,h){self.begin_ocr(crop,ctx);}}}}
+        if action_undo{if let Some(ed)=self.screenshot.as_mut(){if let Some(s)=ed.shapes.pop(){ed.redo.push(s);ed.ocr=OcrUiState::Idle;}}}
+        if action_redo{if let Some(ed)=self.screenshot.as_mut(){if let Some(s)=ed.redo.pop(){ed.shapes.push(s);ed.ocr=OcrUiState::Idle;}}}
+        if trigger_ocr{if let Some(ed)=self.screenshot.as_ref(){if let Some([x,y,w,h])=ed.selection{if let Ok(crop)=ed.capture.crop(x,y,w,h){self.begin_ocr(crop,ctx);}}}else if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some("请先框选要识别的区域".into());}}
         if action_copy_text{if let Some(ed)=self.screenshot.as_mut(){if let OcrUiState::Done(text)=&ed.ocr{if !text.is_empty(){let text=text.clone();self.clip_sync.remember_recalled(&text);match self.clipboard.as_mut(){Some(cb)=>match cb.set_text(text){Ok(())=>ed.save_note=Some("OCR文字已复制到系统剪贴板".into()),Err(e)=>ed.save_note=Some(format!("复制文字失败：{e}"))},None=>ed.save_note=Some("系统剪贴板不可用".into())}}}}}
         if action_save{if let Some(crop)=self.screenshot_region(){if let Some(path)=rfd::FileDialog::new().set_title("保存截图").add_filter("PNG图像",&["png"]).set_file_name("ErciLink-截图.png").save_file(){match crop.save_png(&path){Ok(())=>{crate::logging::info(&format!("screenshot saved bytes={}",crop.width as usize*crop.height as usize*4));if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some(format!("截图已保存：{}",path.display()));}},Err(e)=>{if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some(e);}}}}else if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some("已取消保存".into());}}}
         if action_copy_image{if let Some(crop)=self.screenshot_region(){let result=(||->Result<(),String>{let mut cb=arboard::Clipboard::new().map_err(|e|e.to_string())?;cb.set_image(arboard::ImageData{width:crop.width as usize,height:crop.height as usize,bytes:std::borrow::Cow::Borrowed(&crop.rgba)}).map_err(|e|e.to_string())})();if let Some(ed)=self.screenshot.as_mut(){match result{Ok(())=>ed.save_note=Some("截图已复制到系统剪贴板（图片）".into()),Err(e)=>{crate::logging::warn(&format!("screenshot copy image failed: {e}"));ed.save_note=Some(format!("复制图片失败：{e}"));}}}}}
@@ -1012,10 +1044,17 @@ impl PairingApp {
                     for option in crate::global_hotkey::PRESETS { ui.selectable_value(&mut self.hotkey_spec,option.to_string(),*option); }
                 });
                 if self.hotkey_spec!=old_hotkey {
-                    self.hotkey_note=match crate::global_hotkey::apply(&self.hotkey_spec){Ok(())=>{self.persist_preferences();format!("全局快捷键已更新：{}",self.hotkey_spec)},Err(e)=>e};
+                    self.hotkey_note=match crate::global_hotkey::apply_all(&self.hotkey_spec,&self.screenshot_hotkey){Ok(())=>{self.persist_preferences();format!("全局快捷键已更新：剪贴板 {}；截图 {}",if self.hotkey_spec.is_empty(){"已禁用"}else{&self.hotkey_spec},if self.screenshot_hotkey.is_empty(){"已禁用"}else{&self.screenshot_hotkey})},Err(e)=>e};
                     crate::logging::info(&self.hotkey_note);
                 }
-                ui.horizontal(|ui|{ui.label(RichText::new(&self.hotkey_note).size(11.5).color(TEAL_DARK));if ui.add(compact_button("测试打开剪贴板",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){let ctx=ui.ctx().clone();self.open_clipboard_popup(&ctx);}});
+                ui.add_space(5.0);
+                ui.label(RichText::new("截图 OCR 全局快捷键（可禁用）").size(12.0).strong().color(MUTED));
+                let old_shot=self.screenshot_hotkey.clone();
+                egui::ComboBox::from_id_salt("screenshot_hotkey_combo").selected_text(if self.screenshot_hotkey.is_empty(){"已禁用"}else{&self.screenshot_hotkey}).show_ui(ui,|ui|{
+                    for option in crate::global_hotkey::SCREENSHOT_PRESETS { ui.selectable_value(&mut self.screenshot_hotkey,option.to_string(),if option.is_empty(){"已禁用"}else{*option}); }
+                });
+                if self.screenshot_hotkey!=old_shot { self.hotkey_note=match crate::global_hotkey::apply_all(&self.hotkey_spec,&self.screenshot_hotkey){Ok(())=>{self.persist_preferences();format!("全局快捷键已更新：剪贴板 {}；截图 {}",if self.hotkey_spec.is_empty(){"已禁用"}else{&self.hotkey_spec},if self.screenshot_hotkey.is_empty(){"已禁用"}else{&self.screenshot_hotkey})},Err(e)=>e};crate::logging::info(&self.hotkey_note); }
+                ui.horizontal(|ui|{ui.label(RichText::new(&self.hotkey_note).size(11.5).color(TEAL_DARK));if ui.add(compact_button("测试打开剪贴板",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){let ctx=ui.ctx().clone();self.open_clipboard_popup(&ctx);}if ui.add(compact_button("测试截图OCR",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){let ctx=ui.ctx().clone();self.request_screenshot(&ctx);}});
                 ui.label(RichText::new(format!("configuration / logs / history：{}",crate::logging::information_dir().display())).size(11.0).color(MUTED));
                 if let Some(err)=crate::logging::error_note(){ui.label(RichText::new(format!("日志初始化提示：{err}")).size(11.5).color(WARN));}
                 ui.label(RichText::new(format!("配置文件：{}", crate::prefs::default_path().display())).size(11.0).color(MUTED));
@@ -1089,7 +1128,7 @@ impl eframe::App for PairingApp {
                     Ok(capture)=>{
                         let texture=ctx.load_texture("erci-screenshot-capture",egui::ColorImage::from_rgba_unmultiplied([capture.width as usize,capture.height as usize],&capture.rgba),egui::TextureOptions::LINEAR);
                         let (w,h)=(capture.width as i32,capture.height as i32); crate::logging::info(&format!("screenshot captured primary screen {w}x{h}"));
-                        self.screenshot=Some(ScreenshotEditor{capture,texture,drag_start:None,selection:None,ocr:OcrUiState::Idle,save_note:None,drag_points:None,last_pointer:egui::pos2(0.0,0.0)});
+                        self.screenshot=Some(ScreenshotEditor{capture,texture,tool:ShotTool::Select,shapes:Vec::new(),redo:Vec::new(),current:None,drag_start:None,selection:None,ocr:OcrUiState::Idle,save_note:None,drag_points:None,last_pointer:egui::pos2(0.0,0.0)});
                         self.clipboard_popup=false; self.show_window(ctx);
                         // 必须通过eframe同步surface大小与窗口物理尺寸，单独SetWindowPos会造成黑边/旧布局。
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w as f32,h as f32)));

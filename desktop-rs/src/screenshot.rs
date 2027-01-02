@@ -5,6 +5,22 @@ use std::time::{Duration,Instant};
 
 #[derive(Clone)]
 pub struct ScreenCapture { pub width:u32, pub height:u32, pub rgba:Vec<u8> }
+#[derive(Clone,Copy,PartialEq,Eq)] pub enum ShapeKind { Rect, Arrow, Pen, Mosaic }
+#[derive(Clone)] pub struct ShotShape { pub kind:ShapeKind, pub points:Vec<(u32,u32)>, pub color:[u8;4], pub thickness:u32 }
+fn plot(img:&mut ScreenCapture,x:i32,y:i32,r:i32,color:[u8;4]){for yy in (y-r)..=(y+r){for xx in (x-r)..=(x+r){if xx>=0&&yy>=0&&(xx as u32)<img.width&&(yy as u32)<img.height{let i=((yy as u32*img.width+xx as u32)*4) as usize;img.rgba[i..i+4].copy_from_slice(&color);}}}}
+fn line(img:&mut ScreenCapture,a:(u32,u32),b:(u32,u32),color:[u8;4],thickness:u32){let (x0,y0)=(a.0 as i32,a.1 as i32);let (x1,y1)=(b.0 as i32,b.1 as i32);let steps=(x1-x0).abs().max((y1-y0).abs()).max(1);let r=(thickness as i32/2).max(1);for i in 0..=steps{let x=x0+(x1-x0)*i/steps;let y=y0+(y1-y0)*i/steps;plot(img,x,y,r,color);}}
+impl ScreenCapture {
+    /// 将标注真正栅格化进截图；马赛克直接替换原像素，导出/复制后不可通过撤销恢复原图。
+    pub fn with_annotations(&self,shapes:&[ShotShape])->Result<Self,String>{
+        let mut out=self.clone();
+        for s in shapes {match s.kind {
+            ShapeKind::Rect=>{if s.points.len()<2{continue}let (a,b)=(s.points[0],s.points[1]);let x0=a.0.min(b.0);let x1=a.0.max(b.0);let y0=a.1.min(b.1);let y1=a.1.max(b.1);for (p,q) in [((x0,y0),(x1,y0)),((x1,y0),(x1,y1)),((x1,y1),(x0,y1)),((x0,y1),(x0,y0))]{line(&mut out,p,q,s.color,s.thickness);}},
+            ShapeKind::Arrow=>{if s.points.len()<2{continue}let (a,b)=(s.points[0],s.points[1]);line(&mut out,a,b,s.color,s.thickness);let dx=b.0 as f32-a.0 as f32;let dy=b.1 as f32-a.1 as f32;let len=(dx*dx+dy*dy).sqrt().max(1.0);let head=(len*0.22).clamp(12.0,48.0);for sign in [-1.0f32,1.0]{let ang=0.52*sign;let ux=(-dx*ang.cos()-dy*ang.sin())/len;let uy=(dx*ang.sin()-dy*ang.cos())/len;let p=((b.0 as f32+ux*head).max(0.0) as u32,(b.1 as f32+uy*head).max(0.0) as u32);line(&mut out,b,p,s.color,s.thickness);}},
+            ShapeKind::Pen=>{for pair in s.points.windows(2){line(&mut out,pair[0],pair[1],s.color,s.thickness);}},
+            ShapeKind::Mosaic=>{if s.points.len()<2{continue}let (a,b)=(s.points[0],s.points[1]);let x0=a.0.min(b.0).min(out.width-1);let x1=a.0.max(b.0).min(out.width-1);let y0=a.1.min(b.1).min(out.height-1);let y1=a.1.max(b.1).min(out.height-1);let block=12u32.max(s.thickness);let mut yy=y0;while yy<=y1{let mut xx=x0;while xx<=x1{let ex=(xx+block).min(x1+1);let ey=(yy+block).min(y1+1);let mut sum=[0u64;4];let mut n=0u64;for py in yy..ey{for px in xx..ex{let i=((py*out.width+px)*4) as usize;for k in 0..4{sum[k]+=out.rgba[i+k] as u64;}n+=1;}}let avg=[(sum[0]/n) as u8,(sum[1]/n) as u8,(sum[2]/n) as u8,255];for py in yy..ey{for px in xx..ex{let i=((py*out.width+px)*4) as usize;out.rgba[i..i+4].copy_from_slice(&avg);}}xx+=block;}yy+=block;}},
+        }} Ok(out)
+    }
+}
 
 impl ScreenCapture {
     pub fn crop(&self,x:u32,y:u32,w:u32,h:u32)->Result<Self,String>{
@@ -91,5 +107,21 @@ mod tests{
         let png=part.encode_png().unwrap(); assert_eq!(&png[..8],&[137,80,78,71,13,10,26,10]);
         let decoder=png::Decoder::new(std::io::Cursor::new(png)); let mut reader=decoder.read_info().unwrap(); let mut buf=vec![0;reader.output_buffer_size()];let info=reader.next_frame(&mut buf).unwrap();assert_eq!((info.width,info.height),(4,3));assert_eq!(&buf[..4],&[20,30,77,255]);
         assert!(src.crop(7,1,2,1).is_err()); assert!(part.crop(0,0,0,1).is_err());
+    }
+    #[test] fn annotations_rasterize_rectangle_arrow_pen_and_irreversible_mosaic(){
+        let mut rgba=vec![0u8;32*32*4]; for y in 0..32u32{for x in 0..32u32{let i=((y*32+x)*4) as usize;rgba[i]=(x*7) as u8;rgba[i+1]=(y*9) as u8;rgba[i+2]=((x+y)*3) as u8;rgba[i+3]=255;}}
+        let src=ScreenCapture{width:32,height:32,rgba}; let before=src.rgba.clone();
+        let shapes=vec![
+            ShotShape{kind:ShapeKind::Rect,points:vec![(4,4),(20,18)],color:[255,0,0,255],thickness:2},
+            ShotShape{kind:ShapeKind::Arrow,points:vec![(2,28),(28,20)],color:[0,255,0,255],thickness:2},
+            ShotShape{kind:ShapeKind::Pen,points:vec![(6,24),(10,26),(14,24)],color:[0,0,255,255],thickness:2},
+            ShotShape{kind:ShapeKind::Mosaic,points:vec![(16,16),(29,29)],color:[0,0,0,0],thickness:12},
+        ];
+        let out=src.with_annotations(&shapes).unwrap(); assert_eq!(out.rgba.len(),before.len());
+        assert_ne!(out.rgba,before,"annotation must change pixels");
+        // 马赛克块内全部像素相同；原图与源对象不被修改；撤销只是丢弃形状，导出副本不能还原原始随机像素。
+        let p=|x:usize,y:usize|{let i=(y*32+x)*4;out.rgba[i..i+4].to_vec()};
+        assert_eq!(p(17,17),p(20,20)); assert_eq!(p(24,24),p(27,27)); assert_ne!(p(17,17),before[(17*32+17)*4..(17*32+17)*4+4].to_vec());
+        assert_eq!(src.rgba,before,"source capture must stay immutable");
     }
 }
