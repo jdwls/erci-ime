@@ -23,6 +23,10 @@ pub fn unseal(token: &str) -> Result<(String, String), String> {
     Ok((parsed.account, parsed.password))
 }
 
+/// 通用本机DPAPI二进制封装：用于information里的加密剪贴板历史等，仅当前Windows用户可解密。
+pub fn protect_blob(plain:&[u8])->Result<Vec<u8>,String>{protect(plain)}
+pub fn unprotect_blob(cipher:&[u8])->Result<Vec<u8>,String>{unprotect(cipher)}
+
 #[cfg(windows)]
 fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Foundation::LocalFree;

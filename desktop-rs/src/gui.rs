@@ -173,8 +173,10 @@ struct PairingApp {
     show_history: bool,
     page: Page,
     clip_history: crate::clipboard_history::ClipboardHistory,
-    clip_search: String,
+    last_history_incoming: String,
     clipboard_popup: bool,
+    position_popup_frames: u8,
+    popup_placement: Option<(i32,i32)>,
     hotkey_spec: String,
     hotkey_note: String,
     incoming_notice: Arc<Mutex<IncomingNotice>>,
@@ -231,9 +233,10 @@ impl PairingApp {
         let mut app=Self { account: saved_account, password: saved_password, error: load_error,
             status: Arc::new(Mutex::new("尚未开启。输入与手机相同的账号和密码。".into())), node: None,
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
-            send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("配对成功后，可加密发送文字；收到内容只显示在本窗口，不自动写入系统剪贴板。".into())),
-            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: true, show_history: false,
-            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::new(120), clip_search: String::new(), clipboard_popup: false, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
+            send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("自动同步默认关闭；开启后仅非敏感单条纯文本自动加密发送到全部在线设备，并加密保存在软件目录 information\\clipboard。".into())),
+            received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false,
+            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
+        crate::logging::info(&format!("clipboard encrypted store loaded entries={}",app.clip_history.len()));
         crate::logging::info(&format!("GUI v{VERSION} initialized; information={}; {} files_info={}", crate::logging::information_dir().display(), hotkey_note, 0));
         // 已安全保存过凭据时，桌面端启动即恢复自动配对，无需每次重新输入。
         if app.error.is_none() && !app.account.is_empty() && !app.password.is_empty() { app.start(); }
@@ -349,8 +352,9 @@ impl PairingApp {
         let hotkey=crate::global_hotkey::take_triggered();
         if TRAY_CLIP_REQUESTED.swap(false,Ordering::SeqCst) || hotkey { self.open_clipboard_popup(ctx); }
     }
-    fn open_clipboard_popup(&mut self,ctx:&egui::Context){ self.clipboard_popup=true; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,560.0))); }
-    fn close_clipboard_popup(&mut self,ctx:&egui::Context){ self.clipboard_popup=false; ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0))); }
+    fn open_clipboard_popup(&mut self,ctx:&egui::Context){ if !self.pending_target_choice.is_empty(){return;} self.clipboard_popup=true; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,400.0))); self.popup_placement=Some((390,400)); self.position_popup_frames=4; }
+    fn close_clipboard_popup(&mut self,ctx:&egui::Context){ self.clipboard_popup=false; self.pending_target_choice.clear(); self.sender_target=None; ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0))); self.popup_placement=Some((900,780)); self.position_popup_frames=4; }
+    fn open_target_picker(&mut self,ctx:&egui::Context,paths:Vec<std::path::PathBuf>){ self.clipboard_popup=false; self.pending_target_choice.extend(paths); self.sender_target=None; self.page=Page::Files; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(360.0,460.0))); self.popup_placement=Some((360,460)); self.position_popup_frames=4; }
 
     fn queue_files(&self, paths:Vec<std::path::PathBuf>) { let items=paths.into_iter().map(|path|QueuedFile{path,selected_peer:None}).collect(); self.queue_items(items); }
     fn queue_files_for_target(&self, paths:Vec<std::path::PathBuf>, target:String) { let items=paths.into_iter().map(|path|QueuedFile{path,selected_peer:Some(target.clone())}).collect(); self.queue_items(items); }
@@ -423,11 +427,12 @@ impl PairingApp {
     /// 双向系统剪贴板桥：自动模式才轮询；远端写入后同步基线，防回环。只同步纯文本。
     fn pump_system_clipboard(&mut self) {
         let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
+        if !incoming.is_empty() && incoming != self.last_history_incoming { self.last_history_incoming=incoming.clone(); if self.clip_history.record(&incoming,crate::clipboard_history::ClipSource::Remote){self.persist_clipboard_history();} }
         let mut wrote_remote=false;
         if let Some(write)=self.clip_sync.remote_to_write(&incoming) {
             match self.clipboard.as_mut() {
                 Some(cb) => match cb.set_text(write.clone()) {
-                    Ok(())=>{self.clip_sync.confirm_remote_written(&incoming);wrote_remote=true;self.clip_history.record(&write,crate::clipboard_history::ClipSource::Remote);if let Ok(mut s)=self.clip_status.lock(){*s="已自动写入本机系统剪贴板（远端加密文字）".into();}}
+                    Ok(())=>{self.clip_sync.confirm_remote_written(&incoming);wrote_remote=true;if self.clip_history.record(&write,crate::clipboard_history::ClipSource::Remote){self.persist_clipboard_history();}if let Ok(mut s)=self.clip_status.lock(){*s="已自动写入本机系统剪贴板（远端加密文字）".into();}}
                     Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("写入系统剪贴板失败：{e}");},
                 },
                 None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板初始化失败，仅显示收到的文字".into();},
@@ -435,8 +440,8 @@ impl PairingApp {
         }
         let Some(cb)=self.clipboard.as_mut() else{return};
         if let Ok(text)=cb.get_text() {
-            // 剪贴板小窗的历史只存在RAM；即使自动发送关闭也记录本机文本便于回放搜索。
-            if !(wrote_remote && text==incoming) { self.clip_history.record(&text,crate::clipboard_history::ClipSource::Local); }
+            // 剪贴板自动同步到全部在线设备；本机/远端复制记录只加密保存到information/clipboard，不提供手动发送/历史搜索UI。
+            if !(wrote_remote && text==incoming) && self.clip_history.record(&text,crate::clipboard_history::ClipSource::Local) { self.persist_clipboard_history(); }
             if self.clip_sync.enabled() {
                 if let Some(node)=self.node.as_ref(){ if let Some(outgoing)=self.clip_sync.local_to_send(&text) {
                     match node.send_clipboard(&outgoing) {
@@ -446,6 +451,9 @@ impl PairingApp {
                 }}
             }
         }
+    }
+    fn persist_clipboard_history(&self) {
+        match self.clip_history.save_default() { Ok(())=>crate::logging::info("clipboard history saved encrypted in information/clipboard"), Err(e)=>crate::logging::warn(&format!("clipboard history save failed: {e}")) }
     }
 }
 
@@ -476,7 +484,10 @@ impl PairingApp {
             let minimize = titlebar_control(ui, TitlebarGlyph::Minimize);
             if minimize.clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
             if close.on_hover_text("关闭窗口并驻留系统托盘（后台配对与传输继续，可从托盘恢复）").clicked() {
-                if self.tray.is_some() {
+                if self.clipboard_popup || !self.pending_target_choice.is_empty() {
+                    // 小窗关闭：回到主窗口尺寸，右键待选文件取消，不把后台主窗口一起隐藏。
+                    let c=ctx.clone(); self.close_clipboard_popup(&c);
+                } else if self.tray.is_some() {
                     // 自绘关闭按钮直接隐藏窗口，不再依赖对系统 Close 请求的二次拦截；进程、后台节点、托盘图标和队列继续保留。
                     if let Ok(mut s) = self.status.lock() { *s = "已隐藏到系统托盘 · 后台配对与传输继续运行，点击托盘图标可恢复窗口".into(); }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -612,93 +623,74 @@ impl PairingApp {
 
     fn render_clipboard_popup(&mut self,ui:&mut egui::Ui){
         ui.horizontal(|ui|{
-            let (r,_)=ui.allocate_exact_size(Vec2::new(30.0,30.0),egui::Sense::hover()); ui.painter().circle_filled(r.center(),14.0,PRIMARY); ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,"E",egui::FontId::proportional(16.0),Color32::WHITE);
-            ui.label(RichText::new("剪贴板").size(17.0).strong().color(INK));
+            let (r,_)=ui.allocate_exact_size(Vec2::new(28.0,28.0),egui::Sense::hover()); ui.painter().circle_filled(r.center(),13.0,PRIMARY); ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,"E",egui::FontId::proportional(15.0),Color32::WHITE);
+            ui.label(RichText::new("剪贴板自动同步").size(16.0).strong().color(INK));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                let close=titlebar_control(ui,TitlebarGlyph::Close);
-                if close.clicked(){self.clipboard_popup=false;ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0)));ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));}
-                if ui.add(compact_button("返回主窗口",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){self.clipboard_popup=false;ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0)));}
+                if ui.add(compact_button("返回主窗口",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
+                if titlebar_control(ui,TitlebarGlyph::Close).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
             });
         });
         ui.add_space(8.0);
-        egui::Frame::new().fill(Color32::from_rgb(242,247,243)).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10,6)).show(ui,|ui|{
-            ui.horizontal(|ui|{ui.label(RichText::new("搜索").size(12.0).strong().color(PRIMARY_DARK));ui.add(egui::TextEdit::singleline(&mut self.clip_search).hint_text("过滤剪贴板文字…").frame(false).desired_width(f32::INFINITY));});
-        });
-        ui.add_space(6.0);
-        self.render_clipboard_history(ui,true);
+        egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(12.0).inner_margin(12.0).show(ui,|ui|{self.render_clipboard_automatic(ui);});
     }
 
-    fn render_clipboard_history(&mut self,ui:&mut egui::Ui,compact:bool){
-        let records=self.clip_history.search(&self.clip_search);
-        ui.horizontal(|ui|{ui.label(RichText::new(format!("共 {} 条 · 仅存本次运行内存，退出即清空",self.clip_history.len())).size(11.5).color(MUTED));if compact&&ui.add(compact_button("清空",Color32::from_rgb(253,242,242),DANGER)).clicked(){self.clip_history=crate::clipboard_history::ClipboardHistory::new(120);}});
-        ui.add_space(4.0);
-        if records.is_empty(){ui.label(RichText::new(if self.clip_search.trim().is_empty(){"复制本机文字或接收远端文字后显示在这里"}else{"没有匹配的剪贴板记录"}).size(12.5).color(MUTED));return;}
-        let mut copy:Option<String>=None;
-        egui::ScrollArea::vertical().id_salt("clip_history_scroll").max_height(if compact{400.0}else{280.0}).show(ui,|ui|{
-            for rec in records{
-                let src=if matches!(rec.source,crate::clipboard_history::ClipSource::Remote){"远端"}else{"本机"};
-                let preview=rec.text.replace('\n'," ↵ ");
-                let text=if preview.chars().count()>92{format!("{}…",preview.chars().take(92).collect::<String>())}else{preview};
-                let resp=egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(9.0).inner_margin(egui::Margin::symmetric(10,7)).show(ui,|ui|{
-                    ui.horizontal(|ui|{ui.label(RichText::new(text).size(12.5).color(INK));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(RichText::new(src).size(10.5).color(if src=="远端"{PRIMARY}else{MUTED}));});}).response.interact(egui::Sense::click())
-                }).inner;
-                if resp.on_hover_text("点击复制回系统剪贴板").clicked(){copy=Some(rec.text.clone());}
-                ui.add_space(4.0);
-            }
-        });
-        if let Some(text)=copy{
-            self.clip_sync.remember_recalled(&text);
-            match self.clipboard.as_mut(){
-                Some(cb)=>match cb.set_text(text.clone()){Ok(())=>{self.clip_history.record(&text,crate::clipboard_history::ClipSource::Local);if let Ok(mut s)=self.clip_status.lock(){*s="已从剪贴板小窗复制到系统剪贴板".into();}},
-                    Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("复制到系统剪贴板失败：{e}");}},
-                None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板不可用".into();},
-            }
+    /// 剪贴板只保留自动同步与状态；手动输入、发送按钮、历史列表、搜索全部移除。文字始终自动加密发送到全部在线设备。
+    fn render_clipboard_automatic(&mut self,ui:&mut egui::Ui){
+        let running=self.running();
+        let mut auto_requested=self.clip_sync.enabled();
+        let auto_changed=ui.add_enabled(self.clipboard.is_some()&&running,egui::Checkbox::new(&mut auto_requested,RichText::new("自动同步剪贴板到全部在线设备").size(13.0).strong().color(INK))).changed();
+        if auto_changed{
+            let baseline=if auto_requested{self.clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};
+            self.clip_sync.set_enabled(auto_requested,baseline.as_deref());
+            if let Ok(mut c)=self.clip_status.lock(){*c=if self.clip_sync.enabled(){"自动同步已开启：当前剪贴板仅作为基线，之后复制的非敏感纯文本自动加密发送到全部在线设备".into()}else{"自动同步已关闭：剪贴板不会发送到设备".into()};}
+            self.persist_preferences();
         }
+        ui.add_space(4.0);
+        ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(12.5).color(MUTED));
+        ui.add_space(3.0);
+        ui.label(RichText::new(if self.clipboard.is_none(){"系统剪贴板不可用，无法自动同步。"}else if !running{"配对服务未启动；请到系统设置开启账号连接。"}else if self.clip_status.lock().map(|s|s.contains("自动发送失败")||s.contains("发送失败")).unwrap_or(false){"同步失败，请检查设备在线状态与网络。"}else{"仅同步非敏感单条纯文本；文字使用AES-256-GCM端到端加密并发送到全部在线设备。"}).size(12.0).color(if self.clipboard.is_none(){WARN}else{MUTED}));
+        ui.add_space(6.0);
+        ui.label(RichText::new(format!("加密记录 {} 条 · 保存位置 {}",self.clip_history.len(),crate::clipboard_history::ClipboardHistory::default_store_path().display())).size(11.0).color(MUTED));
+        ui.label(RichText::new(format!("运行日志：{}",crate::logging::logs_dir().display())).size(11.0).color(MUTED));
+        let incoming=self.received.lock().map(|s|s.clone()).unwrap_or_default();
+        if !incoming.is_empty(){ui.add_space(6.0);egui::Frame::new().fill(MINT).corner_radius(10.0).inner_margin(10.0).show(ui,|ui|{ui.label(RichText::new("最近收到").size(11.5).strong().color(PRIMARY_DARK));ui.label(RichText::new(&incoming).size(13.0).color(INK));});}
     }
 
     fn render_clipboard_page(&mut self,ui:&mut egui::Ui){
-        let running=self.running();
-        let can_send=self.node.as_ref().map(|n|n.peer_count()>0).unwrap_or(false);
-        // ── 文字 / 剪贴板卡片 ──
-        card(ui, |ui| {
-            section_header(ui, "文字与剪贴板", "文字使用 AES-256-GCM 端到端加密；自动剪贴板仅同步非敏感纯文本。");
-            ui.add_space(6.0);
-            let mut auto_requested = self.clip_sync.enabled();
-            let auto_changed = ui.add_enabled(self.clipboard.is_some() && running, egui::Checkbox::new(&mut auto_requested, RichText::new("自动同步系统剪贴板（默认关闭）").size(13.0).color(INK))).changed();
-            if auto_changed {
-                let baseline = if auto_requested { self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) } else { None };
-                self.clip_sync.set_enabled(auto_requested, baseline.as_deref());
-                if let Ok(mut c) = self.clip_status.lock() { *c = if self.clip_sync.enabled() { "自动同步已开启：当前剪贴板仅作为基线，之后的纯文本才会发送".into() } else { "自动同步已关闭，仍可手动发送文字".into() }; }
-                self.persist_preferences();
-            }
-            ui.label(RichText::new(self.clip_status.lock().map(|s| s.clone()).unwrap_or_default()).size(12.0).color(MUTED));
-            ui.add_space(4.0);
-            ui.add_enabled(can_send, egui::TextEdit::multiline(&mut self.send_text).hint_text("输入要发送的文字；配对并有设备在线后即可加密发送").desired_rows(3).desired_width(f32::INFINITY));
-            ui.horizontal(|ui| {
-                let button = action_button("加密发送文字", TEAL, 160.0);
-                if ui.add_enabled(can_send, button).clicked() {
-                    if let Some(node) = self.node.as_ref() {
-                        match node.send_clipboard(&self.send_text) {
-                            Ok(_) => { self.send_text.clear(); }
-                            Err(e) => { if let Ok(mut c) = self.clip_status.lock() { *c = format!("发送失败：{e}"); } }
-                        }
-                    }
-                }
-                ui.label(RichText::new(if can_send { "发送给全部在线设备" } else { "等待设备在线后可用" }).size(12.0).color(MUTED));
-            });
-            if self.clipboard.is_none() { ui.label(RichText::new("当前环境无法打开系统剪贴板，仅支持窗口内文字收发。").size(12.0).color(WARN)); }
-            let incoming = self.received.lock().map(|s| s.clone()).unwrap_or_default();
-            if !incoming.is_empty() {
-                ui.add_space(4.0);
-                egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
-                    ui.label(RichText::new("最近收到").size(11.5).strong().color(PRIMARY_DARK));
-                    ui.label(RichText::new(&incoming).size(13.0).color(INK));
+        card(ui,|ui|{section_header(ui,"文字剪贴板 · 自动同步","剪贴板文字在后台自动加密发送给全部在线设备；无需手动输入或逐条发送。");ui.add_space(6.0);self.render_clipboard_automatic(ui);});
+    }
+
+    /// 鼠标右键发送专用小窗：显示文件卡片与在线设备，单一设备也必须点选后才能发送。
+    fn render_target_picker_popup(&mut self,ui:&mut egui::Ui){
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(16,10)).show(ui,|ui|{
+            ui.horizontal(|ui|{
+                let (r,_)=ui.allocate_exact_size(Vec2::new(42.0,42.0),egui::Sense::hover());
+                ui.painter().rect_filled(r,10.0,Color32::from_rgb(255,222,218));
+                ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,"文件",egui::FontId::proportional(12.0),DANGER);
+                ui.add_space(4.0); ui.vertical(|ui|{
+                    let first=self.pending_target_choice.first().and_then(|p|p.file_name()).map(|n|n.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.label(RichText::new(first).size(15.0).strong().color(INK));
+                    ui.label(RichText::new(format!("{} 个文件 · 请选择接收设备",self.pending_target_choice.len())).size(11.5).color(MUTED));
                 });
+            });
+            ui.add_space(10.0);
+            let peers=self.node.as_ref().map(|n|n.peers_snapshot()).unwrap_or_default();
+            if peers.is_empty(){ui.label(RichText::new("当前没有在线设备。保持小窗打开，待手机上线后再选择。").size(12.5).color(WARN));}
+            for p in &peers{
+                let selected=self.sender_target.as_deref()==Some(p.device_id.as_str());
+                let platform=if p.platform.eq_ignore_ascii_case("android"){"手机"}else{p.platform.as_str()};
+                let resp=ui.add(egui::Button::new(RichText::new(format!("{}  {}",if selected{"已选"}else{"未选"},p.name)).size(14.0).strong().color(if selected{PRIMARY_DARK}else{INK})).fill(if selected{MINT}else{Color32::WHITE}).stroke(egui::Stroke::new(1.2,if selected{PRIMARY}else{BORDER})).corner_radius(22.0).min_size(Vec2::new(ui.available_width(),46.0))).on_hover_text(format!("{platform} · {}",p.device_id.chars().take(8).collect::<String>()));
+                if resp.clicked(){self.sender_target=Some(p.device_id.clone());}
+                ui.add_space(5.0);
             }
-        });
-        ui.add_space(12.0);
-        card(ui,|ui|{ section_header(ui,"剪贴板历史与搜索","下方搜索过滤本次运行的复制记录；点击任意条即可复制回系统剪贴板。");ui.add_space(6.0);
-            ui.add(egui::TextEdit::singleline(&mut self.clip_search).hint_text("搜索已复制/接收的文字…").desired_width(f32::INFINITY));ui.add_space(6.0);self.render_clipboard_history(ui,false);
+            ui.add_space(8.0);
+            let chosen=self.sender_target.as_ref().filter(|id|peers.iter().any(|p|&p.device_id==*id)).cloned();
+            if ui.add_enabled(chosen.is_some(),action_button("发送到所选设备",if chosen.is_some(){PRIMARY}else{SLATE},ui.available_width())).clicked(){
+                if let Some(id)=chosen{let paths=std::mem::take(&mut self.pending_target_choice);self.sender_target=None;self.queue_files_for_target(paths,id);let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
+            }
+            ui.add_space(5.0);
+            if ui.add(soft_button("取消本次发送",ui.available_width(),36.0)).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
+            ui.label(RichText::new("右键发送必须明确选择一台设备；即使只有一台也不会自动发送。").size(11.0).color(MUTED));
         });
     }
 
@@ -902,6 +894,11 @@ impl PairingApp {
 impl eframe::App for PairingApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_tray(ctx);
+        // 小窗先请求调整尺寸，等winit处理几帧后用Win32定位到主屏工作区右下角，避开任务栏。
+        if self.position_popup_frames>0 {
+            self.position_popup_frames-=1;
+            if self.position_popup_frames==0 { if let Some((w,h))=self.popup_placement { #[cfg(windows)] { let _=crate::instance::place_bottom_right_title(WINDOW_TITLE,w,h); } } }
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.tray.is_some() && !self.allow_exit {
             // Alt+F4/系统关闭请求也只隐藏到托盘，后台节点与剪贴板桥继续运行；真正退出由托盘菜单或Drop回收。
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -914,15 +911,10 @@ impl eframe::App for PairingApp {
         }
         let forwarded = crate::instance::take_pending_files();
         if !forwarded.is_empty() {
-            // 右键发送总是进入明确目标选择，哪怕当前只有一台在线设备或尚未上线。
-            self.context_note = format!("资源管理器投递 {} 个文件，请选择目标设备后发送", forwarded.len());
-            self.pending_target_choice.extend(forwarded);
-            self.sender_target=None;
-            self.page=Page::Files;
-            self.clipboard_popup=false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0)));
-            self.show_window(ctx);
-            crate::logging::info(&format!("context-menu requested send for {} file(s); awaiting device choice",self.pending_target_choice.len()));
+            // 右键发送总在屏幕右下角的独立小窗里明确选择设备，哪怕只有一台在线或尚未上线。
+            let count=forwarded.len(); self.context_note=format!("资源管理器投递 {count} 个文件，请在右下角小窗选择目标设备");
+            self.open_target_picker(ctx,forwarded);
+            crate::logging::info(&format!("context-menu requested send for {} file(s); awaiting device choice in bottom-right picker",self.pending_target_choice.len()));
         }
         self.pump_system_clipboard();
         // R8：支持把Windows文件拖入窗口发送（多文件依次），文件选择对话框仍可作为后续增强。
@@ -933,7 +925,9 @@ impl eframe::App for PairingApp {
         }
         ctx.request_repaint_after(Duration::from_millis(300));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(0))).show(ctx, |ui| {
-            if self.clipboard_popup {
+            if !self.pending_target_choice.is_empty() {
+                self.render_titlebar(ctx,ui); egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{self.render_target_picker_popup(ui);});
+            } else if self.clipboard_popup {
                 egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui,|ui|{self.render_clipboard_popup(ui);});
             } else {
                 self.render_titlebar(ctx, ui);

@@ -39,6 +39,22 @@ pub fn show_window_title(title: &str) -> bool {
     true
 }
 
+/// v0.1.65：把小窗（剪贴板/右键选设备）放到主屏可用工作区右下角，避开任务栏；返回是否定位成功。
+pub fn place_bottom_right_title(title:&str,width:i32,height:i32)->bool {
+    #[repr(C)] #[derive(Default)] struct Rect{left:i32,top:i32,right:i32,bottom:i32}
+    #[link(name="user32")] extern "system" {
+        fn SystemParametersInfoW(action:u32,param:u32,data:*mut Rect,update:u32)->i32;
+        fn SetWindowPos(hwnd:*mut c_void,insert_after:*mut c_void,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32;
+    }
+    let wide:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
+    let hwnd=unsafe{FindWindowW(std::ptr::null(),wide.as_ptr())}; if hwnd.is_null(){return false;}
+    let mut area=Rect::default();
+    if unsafe{SystemParametersInfoW(0x0030,0,&mut area,0)}==0{return false;}
+    let (w,h)=(width.max(320),height.max(260));
+    let x=(area.right-w-10).max(area.left); let y=(area.bottom-h-10).max(area.top);
+    unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),x,y,w,h,0x0004|0x0010|0x0020)!=0}
+}
+
 /// Ask the actual hidden window to close normally; GUI only permits this after tray Quit flag.
 pub fn post_close_title(title: &str) -> bool {
     let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
