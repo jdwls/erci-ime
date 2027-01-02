@@ -35,9 +35,8 @@ pub fn save_to(path:&Path,key:&[u8;32],records:&[HistoryRecord])->Result<(),Stri
     let mut keep=records.to_vec(); if keep.len()>MAX_ENTRIES{let n=keep.len()-MAX_ENTRIES;keep.drain(..n);}
     let blob=seal_history(key,&keep)?; let tmp=path.with_extension("enc.tmp"); fs::write(&tmp,&blob).map_err(|e|e.to_string())?; fs::rename(&tmp,path).map_err(|e|e.to_string())
 }
-pub fn default_history_path()->PathBuf{
-    std::env::var("LOCALAPPDATA").or_else(|_|std::env::var("XDG_CONFIG_HOME")).map(PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("ErciLink").join("history.enc")
-}
+pub fn default_history_path()->PathBuf{ crate::logging::information_dir().join("history").join("history.enc") }
+pub fn legacy_history_path()->Option<PathBuf>{std::env::var("LOCALAPPDATA").ok().map(|d|PathBuf::from(d).join("ErciLink").join("history.enc"))}
 
 #[cfg(test)]
 mod tests{

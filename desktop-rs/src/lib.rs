@@ -4,6 +4,9 @@ pub mod prefs;
 pub mod secret_store;
 pub mod history;
 pub mod clipboard_sync;
+pub mod clipboard_history;
+pub mod logging;
+pub mod global_hotkey;
 pub mod context_menu;
 #[cfg(windows)]
 pub mod instance;

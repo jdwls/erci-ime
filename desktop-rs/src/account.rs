@@ -319,7 +319,12 @@ impl AccountLinkNode {
 
     /// 默认发送到全部已认证在线设备：顺序逐台发送，每台独立1MiB加密分块、续传确认与摘要校验。
     /// 全部失败返回Err；取消且尚未发送任何设备返回含“发送已取消”的Err；其余返回成功台数。
-    pub fn send_file(&self, path:&Path) -> Result<(String,u64,usize),String> {
+    pub fn send_file(&self, path:&Path) -> Result<(String,u64,usize),String> { self.send_file_targets(path, None) }
+
+    /// v0.1.64：发送给用户明确选中的一台设备。即使只有一台也必须由调用者传入目标，不复用广播语义。
+    pub fn send_file_to(&self, path:&Path, peer_id:&str) -> Result<(String,u64,usize),String> { self.send_file_targets(path, Some(peer_id)) }
+
+    fn send_file_targets(&self, path:&Path, selected:Option<&str>) -> Result<(String,u64,usize),String> {
         if !self.running.load(Ordering::SeqCst) { return Err("自动配对未开启".into()); }
         self.file_cancel.store(false, Ordering::SeqCst);
         let meta=fs::metadata(path).map_err(|e|format!("无法读取文件：{e}"))?;
@@ -333,7 +338,11 @@ impl AccountLinkNode {
         if total!=meta.len() { return Err("读取期间文件大小发生变化".into()); }
         let digest=hex(&hasher.finalize());
         let transfer_id=file_transfer_id(&name,total,&digest);
-        let peers:Vec<String>=self.writers.lock().map_err(|_|"会话列表不可用".to_string())?.keys().cloned().collect();
+        let online:Vec<String>=self.writers.lock().map_err(|_|"会话列表不可用".to_string())?.keys().cloned().collect();
+        let peers:Vec<String>=match selected {
+            Some(target)=>if online.iter().any(|p|p==target){vec![target.to_string()]}else{return Err("所选设备已离线，请重新选择目标设备".into())},
+            None=>online,
+        };
         if peers.is_empty() { return Err("没有已配对在线设备".into()); }
         // 每台设备一条并行加密流；共享取消标志，各设备独立ack与套接字，接收端线格式不变。
         let results:Vec<Result<(),String>>=std::thread::scope(|scope| {

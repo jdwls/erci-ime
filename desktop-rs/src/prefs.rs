@@ -16,9 +16,14 @@ pub struct RustPrefs {
     /// 账号与密码整体经 Windows 当前用户 DPAPI 加密后的密文；可长期保存、重启自动恢复。不是明文也不是密码哈希。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protected_credentials: Option<String>,
+    /// 打开剪贴板小窗的全局快捷键；默认 Ctrl+Alt+V，可在系统设置页选择预设。
+    pub clipboard_hotkey: Option<String>,
 }
 impl RustPrefs {
-    pub fn load_default() -> Self { Self::load_from(&default_path()).unwrap_or_default() }
+    pub fn load_default() -> Self {
+        // v0.1.64：配置/日志/历史迁到软件目录 information；旧LOCALAPPDATA配置仅作一次性读取迁移，不复制明文秘密。
+        Self::load_from(&default_path()).or_else(|| legacy_path().and_then(|p| Self::load_from(&p))).unwrap_or_default()
+    }
     pub fn load_from(path: &Path) -> Option<Self> {
         let text=fs::read_to_string(path).ok()?; serde_json::from_str(&text).ok()
     }
@@ -44,9 +49,8 @@ pub fn effective_device_name(preferred:&str)->String {
 pub fn default_download_dir()->PathBuf {
     std::env::var("USERPROFILE").or_else(|_|std::env::var("HOME")).map(PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("Downloads").join("ErciLink")
 }
-pub fn default_path()->PathBuf {
-    std::env::var("LOCALAPPDATA").or_else(|_|std::env::var("XDG_CONFIG_HOME")).map(PathBuf::from).unwrap_or_else(|_|std::env::temp_dir()).join("ErciLink").join("rust-settings.json")
-}
+pub fn default_path()->PathBuf { crate::logging::information_dir().join("config").join("rust-settings.json") }
+pub fn legacy_path()->Option<PathBuf> { std::env::var("LOCALAPPDATA").ok().map(|d|PathBuf::from(d).join("ErciLink").join("rust-settings.json")) }
 
 #[cfg(test)]
 mod tests {
@@ -54,7 +58,7 @@ mod tests {
     #[test]
     fn prefs_round_trip_without_password_or_clipboard_fields() {
         let dir=std::env::temp_dir().join(format!("erci-rust-prefs-{}",std::process::id())); let _=fs::remove_dir_all(&dir); fs::create_dir_all(&dir).unwrap();
-        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false),device_name:Some("我的 Windows 电脑".into()),protected_credentials:None};
+        let path=dir.join("settings.json"); let prefs=RustPrefs{download_dir:Some(dir.join("我的文件").to_string_lossy().into_owned()),clipboard_auto:Some(true),history_enabled:Some(false),device_name:Some("我的 Windows 电脑".into()),protected_credentials:None,clipboard_hotkey:None};
         prefs.save_to(&path).unwrap(); assert_eq!(RustPrefs::load_from(&path),Some(prefs)); let raw=fs::read_to_string(&path).unwrap(); assert!(!raw.contains("password")); assert!(!raw.contains("protected_credentials")); assert_eq!(effective_device_name("  我的\n电脑\0  "),"我的电脑"); assert!(!effective_device_name("").is_empty());
         fs::remove_file(&path).unwrap(); fs::remove_dir_all(&dir).unwrap();
     }
