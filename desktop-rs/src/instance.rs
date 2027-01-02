@@ -39,6 +39,23 @@ pub fn show_window_title(title: &str) -> bool {
     true
 }
 
+/// 后台抓屏前用原生SW_HIDE隐藏主窗口，绕开egui隐藏视口的排队命令竞态；抓屏后再show_window_title。
+pub fn hide_window_title(title:&str)->bool {
+    #[link(name="user32")] extern "system" { fn SetWindowPos(hwnd:*mut c_void,after:*mut c_void,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32; }
+    let wide:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
+    let hwnd=unsafe{FindWindowW(std::ptr::null(),wide.as_ptr())}; if hwnd.is_null(){return false;}
+    // v0.1.72：移到屏幕外，不改变winit可见/最小化状态，既能抓干净桌面又保证回来后持续绘制。SWP_NOSIZE|NOZORDER|NOACTIVATE。
+    unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),-12000,-12000,0,0,0x0001|0x0004|0x0010)!=0}
+}
+
+/// 把主窗口按真实物理像素铺满主屏用于冻结截图覆盖层；SWP_SHOWWINDOW|SWP_NOZORDER。
+pub fn place_window_rect_title(title:&str,x:i32,y:i32,width:i32,height:i32)->bool {
+    #[link(name="user32")] extern "system" { fn SetWindowPos(hwnd:*mut c_void,after:*mut c_void,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32; }
+    let wide:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
+    let hwnd=unsafe{FindWindowW(std::ptr::null(),wide.as_ptr())}; if hwnd.is_null(){return false;}
+    unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),x,y,width,height,0x0004|0x0040)!=0}
+}
+
 /// v0.1.65：把小窗（剪贴板/右键选设备）放到主屏可用工作区右下角，避开任务栏；返回是否定位成功。
 pub fn place_bottom_right_title(title:&str,width:i32,height:i32)->bool {
     #[repr(C)] #[derive(Default)] struct Rect{left:i32,top:i32,right:i32,bottom:i32}

@@ -6,6 +6,7 @@ pub mod history;
 pub mod clipboard_sync;
 pub mod clipboard_history;
 pub mod logging;
+pub mod screenshot;
 pub mod global_hotkey;
 pub mod context_menu;
 #[cfg(windows)]

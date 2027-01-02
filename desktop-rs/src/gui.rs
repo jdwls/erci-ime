@@ -74,7 +74,18 @@ const TRAY_CLIP_ID: &str = "erci-rust-tray-clipboard";
 const TRAY_QUIT_ID: &str = "erci-rust-tray-quit";
 
 struct TrayState { _icon: TrayIcon, _show: MenuItem, _clip: MenuItem, _quit: MenuItem }
-#[derive(Clone,Copy,PartialEq,Eq)] enum Page { Files, Clipboard, Settings }
+#[derive(Clone,Copy,PartialEq,Eq)] enum Page { Files, Clipboard, Screenshot, Settings }
+enum OcrUiState { Idle, Running(std::sync::mpsc::Receiver<Result<String,String>>), Done(String), Failed(String) }
+struct ScreenshotEditor {
+    capture: crate::screenshot::ScreenCapture,
+    texture: egui::TextureHandle,
+    drag_start: Option<[u32;2]>,
+    selection: Option<[u32;4]>, // x,y,w,h in captured physical pixels
+    ocr: OcrUiState,
+    save_note: Option<String>,
+    drag_points: Option<(egui::Pos2,egui::Pos2)>,
+    last_pointer: egui::Pos2,
+}
 #[derive(Clone,Default)] struct IncomingNotice { active:bool, completed:bool, name:String, received:u64, total:u64, path:String }
 
 fn make_tray() -> Option<TrayState> {
@@ -187,6 +198,10 @@ struct PairingApp {
     incoming_notice: Arc<Mutex<IncomingNotice>>,
     pending_target_choice: Vec<std::path::PathBuf>,
     sender_target: Option<String>,
+    screenshot: Option<ScreenshotEditor>,
+    screenshot_capture_pending: bool,
+    screenshot_capture_at: Option<std::time::Instant>,
+    screenshot_capture_rx: Option<std::sync::mpsc::Receiver<Result<crate::screenshot::ScreenCapture,String>>>,
 }
 
 impl PairingApp {
@@ -241,7 +256,7 @@ impl PairingApp {
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("自动同步默认关闭；开启后仅非敏感单条纯文本自动加密发送到全部在线设备，并加密保存在软件目录 information\\clipboard。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false,
-            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), clip_search: String::new(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
+            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), clip_search: String::new(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None, screenshot: None, screenshot_capture_pending: false, screenshot_capture_at: None, screenshot_capture_rx: None };
         crate::logging::info(&format!("clipboard encrypted store loaded entries={}",app.clip_history.len()));
         // 载入时已过滤应用自身说明文字；立即原子重写，清除旧版本误收集的说明记录，不写明文。
         if let Err(e)=app.clip_history.save_default(){crate::logging::warn(&format!("clipboard history cleanup save failed: {e}"));}
@@ -524,10 +539,10 @@ impl PairingApp {
         if self.clipboard_popup { self.render_clipboard_popup(ui); return; }
         // v0.1.64：文件传输、文字剪贴板、系统设置是独立页面，不再把账号/文件/日志全堆在首页。
         ui.horizontal(|ui| {
-            for (page,label) in [(Page::Files,"文件传输"),(Page::Clipboard,"文字剪贴板"),(Page::Settings,"系统设置")] {
+            for (page,label) in [(Page::Files,"文件传输"),(Page::Clipboard,"文字剪贴板"),(Page::Screenshot,"截图 OCR"),(Page::Settings,"系统设置")] {
                 let active=self.page==page;
                 let button=egui::Button::new(RichText::new(label).size(14.0).strong().color(if active{PRIMARY_DARK}else{MUTED}))
-                    .fill(if active{MINT}else{Color32::WHITE}).stroke(egui::Stroke::new(1.0,if active{Color32::from_rgb(151,196,169)}else{BORDER})).corner_radius(11.0).min_size(Vec2::new(148.0,38.0));
+                    .fill(if active{MINT}else{Color32::WHITE}).stroke(egui::Stroke::new(1.0,if active{Color32::from_rgb(151,196,169)}else{BORDER})).corner_radius(11.0).min_size(Vec2::new(124.0,38.0));
                 if ui.add(button).clicked(){self.page=page;}
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
@@ -569,8 +584,120 @@ impl PairingApp {
         match self.page {
             Page::Files=>self.render_files_page(ui),
             Page::Clipboard=>self.render_clipboard_page(ui),
+            Page::Screenshot=>self.render_screenshot_page(ui),
             Page::Settings=>self.render_settings_page(ui),
         }
+    }
+
+    fn request_screenshot(&mut self,ctx:&egui::Context){
+        self.page=Page::Screenshot; self.screenshot=None; self.screenshot_capture_pending=true; self.screenshot_capture_at=None;
+        // 在UI线程同步原生隐藏，避免egui排队可见性命令与后台抓屏竞态。
+        #[cfg(windows)] { let hidden=crate::instance::hide_window_title(WINDOW_TITLE); crate::logging::info(&format!("screenshot native hide={hidden}")); }
+        let (tx,rx)=std::sync::mpsc::channel(); self.screenshot_capture_rx=Some(rx);
+        crate::logging::info("screenshot requested; main hidden before background capture");
+        // 隐藏后egui可能暂停帧更新，因此等待/抓屏/再唤醒由独立后台线程完成。
+        let _=std::thread::Builder::new().name("erci-screen-capture".into()).spawn(move||{
+            // 等DWM完全移除已同步隐藏的主窗口，再抓取干净的桌面。
+            std::thread::sleep(Duration::from_millis(900));
+            let result=crate::screenshot::capture_primary_screen();
+            let _=tx.send(result);
+            // 窗口仍在屏幕外但保持winit可见状态，GUI线程收到repaint后自行移回全屏。
+            if let Some(gui)=GUI_CTX.get(){gui.request_repaint();}
+        });
+    }
+
+    fn render_screenshot_page(&mut self,ui:&mut egui::Ui){
+        card(ui,|ui|{
+            section_header(ui,"截图 OCR","抓取主屏幕并框选任意区域，松手后自动用 Windows 本机中文OCR识别，无需联网或上传。");
+            ui.add_space(8.0);
+            if ui.add(action_button("开始截图并 OCR",PRIMARY,210.0)).clicked(){let ctx=ui.ctx().clone();self.request_screenshot(&ctx);}
+            if !self.context_note.is_empty() && self.context_note.starts_with("截图") {ui.add_space(5.0);ui.label(RichText::new(&self.context_note).size(12.0).color(DANGER));}
+            ui.add_space(8.0);
+            ui.label(RichText::new("使用步骤：点击开始截图 → 主窗口暂时隐藏抓取整屏 → 鼠标拖动框选识别区域 → 自动OCR显示可编辑文字 → 复制文字、保存截图或复制图片。").size(12.0).color(MUTED));
+            ui.label(RichText::new("ESC 取消截图；截图只保存到用户主动选择的位置，临时OCR文件用完即删。").size(11.5).color(MUTED));
+            ui.label(RichText::new("识别引擎：Windows.Media.Ocr（优先中文简体 zh-Hans-CN）。受DRM保护的窗口/游戏画面可能抓取为黑色；手写、艺术字、极小字体准确率有限。").size(11.5).color(MUTED));
+        });
+    }
+
+    fn finish_screenshot(&mut self,ctx:&egui::Context){
+        self.screenshot=None; self.screenshot_capture_pending=false; self.screenshot_capture_at=None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0)));
+        self.popup_placement=Some((900,780)); self.position_popup_frames=4; self.show_window(ctx);
+        ctx.request_repaint(); crate::logging::info("screenshot editor closed");
+    }
+
+    fn begin_ocr(&mut self,crop:crate::screenshot::ScreenCapture,ctx:&egui::Context){
+        let (tx,rx)=std::sync::mpsc::channel(); if let Some(ed)=self.screenshot.as_mut(){ed.ocr=OcrUiState::Running(rx);ed.save_note=None;}
+        crate::logging::info(&format!("screenshot OCR started region={}x{}",crop.width,crop.height));
+        let _=std::thread::Builder::new().name("erci-screenshot-ocr".into()).spawn(move||{
+            let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_millis()).unwrap_or(0);
+            let png=std::env::temp_dir().join(format!("erci-crop-{}-{stamp}.png",std::process::id()));
+            let result=match crop.save_png(&png){Ok(())=>crate::screenshot::recognize_png(&png),Err(e)=>Err(e)};
+            let _=std::fs::remove_file(&png); let _=tx.send(result); if let Some(gui)=GUI_CTX.get(){gui.request_repaint();}
+        });
+        ctx.request_repaint();
+    }
+
+    fn screenshot_region(&self)->Option<crate::screenshot::ScreenCapture>{
+        let ed=self.screenshot.as_ref()?; match ed.selection{Some([x,y,w,h])=>ed.capture.crop(x,y,w,h).ok(),None=>Some(ed.capture.clone())}
+    }
+
+    fn poll_screenshot_ocr(&mut self){
+        let update=if let Some(ed)=self.screenshot.as_ref(){match &ed.ocr{OcrUiState::Running(rx)=>match rx.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Empty)=>None,Err(_)=>Some(Err("OCR线程意外结束".into()))},_=>None}}else{None};
+        if let Some(result)=update{let Some(ed)=self.screenshot.as_mut() else{return};match result{Ok(text)=>{crate::logging::info(&format!("screenshot OCR completed chars={}",text.chars().count()));ed.ocr=OcrUiState::Done(text);},Err(e)=>{crate::logging::warn(&format!("screenshot OCR failed: {e}"));ed.ocr=OcrUiState::Failed(e);}}}
+    }
+
+    fn render_screenshot_editor(&mut self,ctx:&egui::Context){
+        let mut trigger_ocr=false; let mut action_copy_text=false; let mut action_save=false; let mut action_copy_image=false; let mut action_exit=false; let mut action_again=false;
+        let mut screen_rect=egui::Rect::NOTHING;
+        if let Some(ed)=self.screenshot.as_mut(){
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(egui::Margin::same(0))).show(ctx,|ui|{
+                screen_rect=ui.max_rect();
+                let full=egui::Rect::from_min_max(egui::pos2(0.0,0.0),egui::pos2(1.0,1.0));
+                ui.painter().image(ed.texture.id(),screen_rect,full,Color32::WHITE);
+                let hit=ui.interact(screen_rect,ui.id().with("screenshot_select_surface"),egui::Sense::click_and_drag());
+                let to_px=|p:egui::Pos2|->[u32;2]{let nx=((p.x-screen_rect.left())/screen_rect.width()).clamp(0.0,1.0);let ny=((p.y-screen_rect.top())/screen_rect.height()).clamp(0.0,1.0);[(nx*ed.capture.width as f32).round() as u32,(ny*ed.capture.height as f32).round() as u32]};
+                if hit.drag_started(){if let Some(p)=hit.interact_pointer_pos(){ed.drag_start=Some(to_px(p));ed.drag_points=Some((p,p));ed.selection=None;ed.ocr=OcrUiState::Idle;ed.save_note=None;}}
+                if hit.dragged(){if let Some(p)=hit.interact_pointer_pos(){if let Some((a,_))=ed.drag_points{ed.drag_points=Some((a,p));}ed.last_pointer=p;}}
+                if hit.drag_stopped(){if let (Some([sx,sy]),Some((_,p)))= (ed.drag_start,ed.drag_points){let e=to_px(p);let x0=sx.min(e[0]).min(ed.capture.width);let y0=sy.min(e[1]).min(ed.capture.height);let x1=sx.max(e[0]).min(ed.capture.width);let y1=sy.max(e[1]).min(ed.capture.height);if x1.saturating_sub(x0)>=6 && y1.saturating_sub(y0)>=6{ed.selection=Some([x0,y0,x1-x0,y1-y0]);trigger_ocr=true;}else{ed.save_note=Some("选区太小，请拖动框选一块区域".into());}}ed.drag_points=None;ed.drag_start=None;}
+                // 将当前选择（或正在拖动的框）之外的区域压暗；图片坐标映射回当前窗口逻辑坐标。
+                let sx=|x:u32|screen_rect.left()+x as f32/ed.capture.width as f32*screen_rect.width(); let sy=|y:u32|screen_rect.top()+y as f32/ed.capture.height as f32*screen_rect.height();
+                let sel=if let Some([x,y,w,h])=ed.selection{Some(egui::Rect::from_min_max(egui::pos2(sx(x),sy(y)),egui::pos2(sx(x+w),sy(y+h))))}else if let Some((a,b))=ed.drag_points{Some(egui::Rect::from_two_pos(a,b))}else{None};
+                let dim=Color32::from_black_alpha(150);
+                if let Some(r)=sel{let r=r.intersect(screen_rect);ui.painter().rect_filled(egui::Rect::from_min_max(screen_rect.min,egui::pos2(screen_rect.max.x,r.min.y)),0.0,dim);ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(screen_rect.min.x,r.max.y),screen_rect.max),0.0,dim);ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(screen_rect.min.x,r.min.y),egui::pos2(r.min.x,r.max.y)),0.0,dim);ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.max.x,r.min.y),egui::pos2(screen_rect.max.x,r.max.y)),0.0,dim);ui.painter().rect_stroke(r,0.0,egui::Stroke::new(2.0,Color32::from_rgb(63,198,124)),egui::StrokeKind::Outside);}else{ui.painter().rect_filled(screen_rect,0.0,Color32::from_black_alpha(55));}
+            });
+        }
+        let Some(ed)=self.screenshot.as_mut() else{return};
+        // 顶部工具条；按钮位于覆盖层同级Area，优先接收点击。
+        egui::Area::new(egui::Id::new("screenshot_toolbar")).anchor(egui::Align2::CENTER_TOP,Vec2::new(0.0,14.0)).order(egui::Order::Foreground).show(ctx,|ui|{
+            egui::Frame::new().fill(Color32::from_rgb(24,34,28)).corner_radius(12.0).inner_margin(10.0).show(ui,|ui|{ui.horizontal(|ui|{
+                ui.label(RichText::new(if ed.selection.is_some(){"已选区 · 自动OCR"}else{"拖动鼠标框选要识别的区域"}).size(13.0).strong().color(Color32::WHITE));
+                if ui.add(compact_button("重新截图",Color32::from_rgb(55,75,64),Color32::WHITE)).clicked(){action_again=true;}
+                if ui.add(compact_button("保存截图",Color32::from_rgb(47,111,78),Color32::WHITE)).clicked(){action_save=true;}
+                if ui.add(compact_button("复制图片",Color32::from_rgb(55,75,64),Color32::WHITE)).clicked(){action_copy_image=true;}
+                if ui.add(compact_button("退出截图",Color32::from_rgb(100,45,40),Color32::WHITE)).clicked(){action_exit=true;}
+            });});
+        });
+        // OCR结果面板，位于左下，保留图像其余区域可见。
+        egui::Area::new(egui::Id::new("screenshot_ocr_result")).anchor(egui::Align2::LEFT_BOTTOM,Vec2::new(18.0,-18.0)).order(egui::Order::Foreground).show(ctx,|ui|{
+            egui::Frame::new().fill(Color32::from_rgb(247,250,247)).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(12.0).inner_margin(12.0).show(ui,|ui|{
+                ui.set_width(380.0);
+                match &mut ed.ocr{
+                    OcrUiState::Idle=>{ui.label(RichText::new("OCR 识别结果").size(13.0).strong().color(PRIMARY_DARK));ui.label(RichText::new("拖动框选后自动识别，无需再点按钮。").size(12.0).color(MUTED));},
+                    OcrUiState::Running(_)=>{ui.horizontal(|ui|{ui.spinner();ui.label(RichText::new("正在识别选区文字…").size(13.0).strong().color(PRIMARY_DARK));});},
+                    OcrUiState::Failed(e)=>{ui.label(RichText::new("OCR识别失败").size(13.0).strong().color(DANGER));ui.label(RichText::new(e.as_str()).size(11.5).color(WARN));},
+                    OcrUiState::Done(text)=>{ui.horizontal(|ui|{ui.label(RichText::new("OCR 识别结果（可编辑）").size(13.0).strong().color(PRIMARY_DARK));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add(compact_button("复制文字",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){action_copy_text=true;}});});ui.add_space(4.0);ui.add(egui::TextEdit::multiline(text).desired_rows(7).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));},
+                }
+                if let Some(note)=&ed.save_note{ui.add_space(4.0);ui.label(RichText::new(note.as_str()).size(11.5).color(PRIMARY_DARK));}
+            });
+        });
+        if trigger_ocr{if let Some(ed)=self.screenshot.as_ref(){if let Some([x,y,w,h])=ed.selection{if let Ok(crop)=ed.capture.crop(x,y,w,h){self.begin_ocr(crop,ctx);}}}}
+        if action_copy_text{if let Some(ed)=self.screenshot.as_mut(){if let OcrUiState::Done(text)=&ed.ocr{if !text.is_empty(){let text=text.clone();self.clip_sync.remember_recalled(&text);match self.clipboard.as_mut(){Some(cb)=>match cb.set_text(text){Ok(())=>ed.save_note=Some("OCR文字已复制到系统剪贴板".into()),Err(e)=>ed.save_note=Some(format!("复制文字失败：{e}"))},None=>ed.save_note=Some("系统剪贴板不可用".into())}}}}}
+        if action_save{if let Some(crop)=self.screenshot_region(){if let Some(path)=rfd::FileDialog::new().set_title("保存截图").add_filter("PNG图像",&["png"]).set_file_name("ErciLink-截图.png").save_file(){match crop.save_png(&path){Ok(())=>{crate::logging::info(&format!("screenshot saved bytes={}",crop.width as usize*crop.height as usize*4));if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some(format!("截图已保存：{}",path.display()));}},Err(e)=>{if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some(e);}}}}else if let Some(ed)=self.screenshot.as_mut(){ed.save_note=Some("已取消保存".into());}}}
+        if action_copy_image{if let Some(crop)=self.screenshot_region(){let result=(||->Result<(),String>{let mut cb=arboard::Clipboard::new().map_err(|e|e.to_string())?;cb.set_image(arboard::ImageData{width:crop.width as usize,height:crop.height as usize,bytes:std::borrow::Cow::Borrowed(&crop.rgba)}).map_err(|e|e.to_string())})();if let Some(ed)=self.screenshot.as_mut(){match result{Ok(())=>ed.save_note=Some("截图已复制到系统剪贴板（图片）".into()),Err(e)=>{crate::logging::warn(&format!("screenshot copy image failed: {e}"));ed.save_note=Some(format!("复制图片失败：{e}"));}}}}}
+        if action_exit{self.finish_screenshot(ctx);}
+        if action_again{self.request_screenshot(ctx);}
+        ctx.request_repaint();
     }
 
     fn render_settings_page(&mut self,ui:&mut egui::Ui){
@@ -953,6 +1080,26 @@ impl eframe::App for PairingApp {
             self.position_popup_frames-=1;
             if self.position_popup_frames==0 { if let Some((w,h))=self.popup_placement { #[cfg(windows)] { let _=crate::instance::place_bottom_right_title(WINDOW_TITLE,w,h); } } }
         }
+        // v0.1.71 截图：隐藏主窗口后延迟抓主屏，再把冻结画面铺满屏幕供框选。
+        if self.screenshot_capture_pending {
+            let received=self.screenshot_capture_rx.as_ref().map(|rx|match rx.try_recv(){Ok(r)=>Some(r),Err(std::sync::mpsc::TryRecvError::Empty)=>None,Err(_)=>Some(Err("抓屏线程意外结束".into()))}).flatten();
+            if let Some(capture_result)=received {
+                self.screenshot_capture_pending=false; self.screenshot_capture_rx=None;
+                match capture_result {
+                    Ok(capture)=>{
+                        let texture=ctx.load_texture("erci-screenshot-capture",egui::ColorImage::from_rgba_unmultiplied([capture.width as usize,capture.height as usize],&capture.rgba),egui::TextureOptions::LINEAR);
+                        let (w,h)=(capture.width as i32,capture.height as i32); crate::logging::info(&format!("screenshot captured primary screen {w}x{h}"));
+                        self.screenshot=Some(ScreenshotEditor{capture,texture,drag_start:None,selection:None,ocr:OcrUiState::Idle,save_note:None,drag_points:None,last_pointer:egui::pos2(0.0,0.0)});
+                        self.clipboard_popup=false; self.show_window(ctx);
+                        // 必须通过eframe同步surface大小与窗口物理尺寸，单独SetWindowPos会造成黑边/旧布局。
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w as f32,h as f32)));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(0.0,0.0)));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus); ctx.request_repaint();
+                    }
+                    Err(e)=>{crate::logging::warn(&format!("screenshot capture failed: {e}"));self.context_note=format!("截图失败：{e}");let ctx2=ctx.clone();self.show_window(&ctx2);ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0)));}
+                }
+            } else {ctx.request_repaint_after(Duration::from_millis(80));}
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.tray.is_some() && !self.allow_exit {
             // Alt+F4/系统关闭请求也只隐藏到托盘，后台节点与剪贴板桥继续运行；真正退出由托盘菜单或Drop回收。
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -976,6 +1123,10 @@ impl eframe::App for PairingApp {
         if !dropped.is_empty() {
             self.send_file=dropped.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("; ");
             self.queue_files(dropped);
+        }
+        if self.screenshot.is_some() {
+            if ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.finish_screenshot(ctx);return;}
+            self.poll_screenshot_ocr(); self.render_screenshot_editor(ctx); return;
         }
         ctx.request_repaint_after(Duration::from_millis(300));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(0))).show(ctx, |ui| {

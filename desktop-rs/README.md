@@ -1,4 +1,6 @@
-# ErciLink Desktop — Rust 迁移版 0.1.71
+# ErciLink Desktop — Rust 迁移版 0.1.72
+
+> **v0.1.72 截图 OCR**：新增独立“截图 OCR”页。点击后主窗口先移到屏幕外抓取干净主屏（不把自身界面截入），再用冻结桌面全屏覆盖、鼠标拖动框选、松手自动调用 Windows 本机 `Windows.Media.Ocr` 中文识别，可编辑结果、复制文字、保存PNG、复制图片；ESC退出/重新截图。支持Windows中文简体OCR，无需联网、不上传、临时PNG和脚本用完删除。源码/安装包同时包含v0.1.71传输分块加速。
 
 > **v0.1.71 传输加速**：新端通过可选`chunk_bytes`协商4MiB加密分块，旧端ACK不携带能力时自动回退1MiB；Rust连接启用TCP_NODELAY；Android放宽加密信封上限、保持TCP_NODELAY并请求至少2MiB收发缓冲。线格式保持AES‑256‑GCM与SHA‑256校验，取消续传按协商块大小对齐。降级旧版时建议双端同步更新。
 

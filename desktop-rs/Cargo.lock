@@ -1122,7 +1122,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erci-link-desktop"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -1130,6 +1130,7 @@ dependencies = [
  "eframe",
  "hmac",
  "pbkdf2",
+ "png 0.17.16",
  "rand",
  "rfd",
  "serde",
