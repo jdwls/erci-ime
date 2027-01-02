@@ -242,6 +242,8 @@ impl PairingApp {
             received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false,
             page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
         crate::logging::info(&format!("clipboard encrypted store loaded entries={}",app.clip_history.len()));
+        // 载入时已过滤应用自身说明文字；立即原子重写，清除旧版本误收集的说明记录，不写明文。
+        if let Err(e)=app.clip_history.save_default(){crate::logging::warn(&format!("clipboard history cleanup save failed: {e}"));}
         crate::logging::info(&format!("GUI v{VERSION} initialized; information={}; {} files_info={}", crate::logging::information_dir().display(), hotkey_note, 0));
         // 已安全保存过凭据时，桌面端启动即恢复自动配对，无需每次重新输入。
         if app.error.is_none() && !app.account.is_empty() && !app.password.is_empty() { app.start(); }
@@ -647,14 +649,14 @@ impl PairingApp {
             ui.set_min_height(ui.available_height().max(0.0));
             let running=self.running();
             let mut auto_requested=self.clip_sync.enabled();
-            let auto_changed=ui.add_enabled(self.clipboard.is_some()&&running,egui::Checkbox::new(&mut auto_requested,RichText::new("自动同步剪贴板到全部在线设备").size(13.0).strong().color(INK))).changed();
+            let auto_changed=ui.add_enabled(self.clipboard.is_some()&&running,egui::Checkbox::new(&mut auto_requested,RichText::new("自动同步").size(13.0).strong().color(INK))).changed();
             if auto_changed{let baseline=if auto_requested{self.clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};self.clip_sync.set_enabled(auto_requested,baseline.as_deref());if let Ok(mut c)=self.clip_status.lock(){*c=if self.clip_sync.enabled(){"自动同步已开启：之后的非敏感纯文本自动加密发送到全部在线设备".into()}else{"自动同步已关闭：剪贴板不会发送到设备".into()};}self.persist_preferences();}
-            ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(11.5).color(MUTED));
-            ui.add_space(4.0);
+            // 小窗只显示开关和记录；正常状态/保存路径/条数/操作提示一律不显示，只在真实错误时给出原因。
+            let error_only=self.clip_status.lock().map(|s|s.contains("失败")||s.contains("不可用")||s.contains("不可用")).unwrap_or(false);
+            if error_only{ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(11.5).color(WARN));}
+            ui.add_space(6.0);
             let records=self.clip_history.all();
-            ui.horizontal(|ui|{ui.label(RichText::new(format!("共 {} 条 · 加密保存到information\\clipboard · 点击复制",self.clip_history.len())).size(11.0).color(MUTED));});
-            ui.add_space(4.0);
-            if records.is_empty(){ui.label(RichText::new("尚未记录。复制本机文字或接收远端文字后显示在这里。").size(12.0).color(MUTED));}
+            if records.is_empty(){ui.label(RichText::new("暂无记录").size(12.0).color(MUTED));}
             let max_h=(ui.available_height()-2.0).max(64.0);
             egui::ScrollArea::vertical().id_salt("clipboard_record_viewer").max_height(max_h).auto_shrink([false,false]).show(ui,|ui|{
                 for rec in records{
