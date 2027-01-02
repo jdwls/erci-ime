@@ -66,6 +66,7 @@ fn section_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(RichText::new(title).size(18.0).strong().color(INK));
     ui.label(RichText::new(subtitle).size(12.5).color(MUTED));
 }
+static GUI_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 static TRAY_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TRAY_CLIP_REQUESTED: AtomicBool = AtomicBool::new(false);
 const TRAY_SHOW_ID: &str = "erci-rust-tray-show";
@@ -178,6 +179,8 @@ struct PairingApp {
     clipboard_popup: bool,
     position_popup_frames: u8,
     popup_placement: Option<(i32,i32)>,
+    last_toast_key: String,
+    toast_place_frames: u8,
     hotkey_spec: String,
     hotkey_note: String,
     incoming_notice: Arc<Mutex<IncomingNotice>>,
@@ -188,6 +191,7 @@ struct PairingApp {
 impl PairingApp {
     fn new(cc: &eframe::CreationContext<'_>, activation: Arc<std::sync::atomic::AtomicBool>) -> Self {
         install_cjk_font(&cc.egui_ctx);
+        let _=GUI_CTX.set(cc.egui_ctx.clone());
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = BG;
         visuals.window_fill = BG;
@@ -236,7 +240,7 @@ impl PairingApp {
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("自动同步默认关闭；开启后仅非敏感单条纯文本自动加密发送到全部在线设备，并加密保存在软件目录 information\\clipboard。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false,
-            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
+            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
         crate::logging::info(&format!("clipboard encrypted store loaded entries={}",app.clip_history.len()));
         crate::logging::info(&format!("GUI v{VERSION} initialized; information={}; {} files_info={}", crate::logging::information_dir().display(), hotkey_note, 0));
         // 已安全保存过凭据时，桌面端启动即恢复自动配对，无需每次重新输入。
@@ -291,7 +295,8 @@ impl PairingApp {
                     Event::FileOffer { from_id, transfer_id: _, name, size } => {
                         if local_event_id.get().map(|id|id!=(&from_id)).unwrap_or(false) {
                             if let Ok(mut n)=incoming_event.lock(){*n=IncomingNotice{active:true,completed:false,name:name.clone(),received:0,total:size,path:String::new()};}
-                            #[cfg(windows)] { let _=crate::instance::show_window_title(WINDOW_TITLE); }
+                            // v0.1.68：只唤醒GUI事件循环绘制独立接收小窗；绝不恢复/唤起主窗口。
+                            if let Some(gui)=GUI_CTX.get(){gui.request_repaint();}
                         }
                         format!("文件传输请求：{name}（{}），来自 {}", human_bytes(size), if from_id.len()>8{&from_id[..8]}else{&from_id})
                     },
@@ -353,7 +358,7 @@ impl PairingApp {
         let hotkey=crate::global_hotkey::take_triggered();
         if TRAY_CLIP_REQUESTED.swap(false,Ordering::SeqCst) || hotkey { self.open_clipboard_popup(ctx); }
     }
-    fn open_clipboard_popup(&mut self,ctx:&egui::Context){ if !self.pending_target_choice.is_empty(){return;} self.clipboard_popup=true; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,400.0))); self.popup_placement=Some((390,400)); self.position_popup_frames=4; }
+    fn open_clipboard_popup(&mut self,ctx:&egui::Context){ if !self.pending_target_choice.is_empty(){return;} self.clipboard_popup=true; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,356.0))); self.popup_placement=Some((390,356)); self.position_popup_frames=4; }
     fn close_clipboard_popup(&mut self,ctx:&egui::Context){ self.clipboard_popup=false; self.pending_target_choice.clear(); self.sender_target=None; ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0))); self.popup_placement=Some((900,780)); self.position_popup_frames=4; }
     fn open_target_picker(&mut self,ctx:&egui::Context,paths:Vec<std::path::PathBuf>){ self.clipboard_popup=false; self.pending_target_choice.extend(paths); self.sender_target=None; self.page=Page::Files; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(360.0,460.0))); self.popup_placement=Some((360,460)); self.position_popup_frames=4; }
 
@@ -623,16 +628,54 @@ impl PairingApp {
     }
 
     fn render_clipboard_popup(&mut self,ui:&mut egui::Ui){
+        let ctx=ui.ctx().clone();
+        let header_rect=egui::Rect::from_min_size(ui.cursor().min,Vec2::new(ui.available_width(),30.0));
+        let drag=ui.interact(header_rect,ui.id().with("clipboard_popup_drag"),egui::Sense::click_and_drag());
+        if drag.drag_started(){ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);}
+        let _=drag.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("拖动此标题栏移动小窗");
         ui.horizontal(|ui|{
             let (r,_)=ui.allocate_exact_size(Vec2::new(28.0,28.0),egui::Sense::hover()); ui.painter().circle_filled(r.center(),13.0,PRIMARY); ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,"E",egui::FontId::proportional(15.0),Color32::WHITE);
-            ui.label(RichText::new("剪贴板自动同步").size(16.0).strong().color(INK));
+            ui.label(RichText::new("剪贴板记录").size(16.0).strong().color(INK));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                 if ui.add(compact_button("返回主窗口",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
                 if titlebar_control(ui,TitlebarGlyph::Close).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
             });
         });
-        ui.add_space(8.0);
-        egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(12.0).inner_margin(12.0).show(ui,|ui|{self.render_clipboard_automatic(ui);});
+        ui.add_space(6.0);
+        let mut copy:Option<String>=None;
+        egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(12.0).inner_margin(12.0).show(ui,|ui|{
+            ui.set_min_height(ui.available_height().max(0.0));
+            let running=self.running();
+            let mut auto_requested=self.clip_sync.enabled();
+            let auto_changed=ui.add_enabled(self.clipboard.is_some()&&running,egui::Checkbox::new(&mut auto_requested,RichText::new("自动同步剪贴板到全部在线设备").size(13.0).strong().color(INK))).changed();
+            if auto_changed{let baseline=if auto_requested{self.clipboard.as_mut().and_then(|cb|cb.get_text().ok())}else{None};self.clip_sync.set_enabled(auto_requested,baseline.as_deref());if let Ok(mut c)=self.clip_status.lock(){*c=if self.clip_sync.enabled(){"自动同步已开启：之后的非敏感纯文本自动加密发送到全部在线设备".into()}else{"自动同步已关闭：剪贴板不会发送到设备".into()};}self.persist_preferences();}
+            ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(11.5).color(MUTED));
+            ui.add_space(4.0);
+            let records=self.clip_history.all();
+            ui.horizontal(|ui|{ui.label(RichText::new(format!("共 {} 条 · 加密保存到information\\clipboard · 点击复制",self.clip_history.len())).size(11.0).color(MUTED));});
+            ui.add_space(4.0);
+            if records.is_empty(){ui.label(RichText::new("尚未记录。复制本机文字或接收远端文字后显示在这里。").size(12.0).color(MUTED));}
+            let max_h=(ui.available_height()-2.0).max(64.0);
+            egui::ScrollArea::vertical().id_salt("clipboard_record_viewer").max_height(max_h).auto_shrink([false,false]).show(ui,|ui|{
+                for rec in records{
+                    let src=if matches!(rec.source,crate::clipboard_history::ClipSource::Remote){"远端"}else{"本机"};
+                    let preview=rec.text.replace('\n'," ↵ ");
+                    let text=if preview.chars().count()>74{format!("{}…",preview.chars().take(74).collect::<String>())}else{preview};
+                    let resp=egui::Frame::new().fill(Color32::from_rgb(247,250,247)).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(9,6)).show(ui,|ui|{
+                        ui.horizontal(|ui|{ui.add(egui::Label::new(RichText::new(text).size(12.0).color(INK)).truncate());ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(RichText::new(src).size(10.0).color(if src=="远端"{PRIMARY}else{MUTED}));});}).response.interact(egui::Sense::click())
+                    }).inner;
+                    if resp.on_hover_text("点击复制到系统剪贴板").clicked(){copy=Some(rec.text.clone());}
+                    ui.add_space(4.0);
+                }
+            });
+        });
+        if let Some(text)=copy{
+            self.clip_sync.remember_recalled(&text);
+            match self.clipboard.as_mut(){
+                Some(cb)=>match cb.set_text(text.clone()){Ok(())=>{if let Ok(mut s)=self.clip_status.lock(){*s="已从剪贴板记录复制到系统剪贴板".into();} crate::logging::info("clipboard record copied back to system clipboard");},Err(e)=>if let Ok(mut s)=self.clip_status.lock(){*s=format!("复制到系统剪贴板失败：{e}");}},
+                None=>if let Ok(mut s)=self.clip_status.lock(){*s="系统剪贴板不可用".into();},
+            }
+        }
     }
 
     /// 剪贴板只保留自动同步与状态；手动输入、发送按钮、历史列表、搜索全部移除。文字始终自动加密发送到全部在线设备。
@@ -945,6 +988,8 @@ impl eframe::App for PairingApp {
         });
         // v0.1.66：接收进度/完成是独立原生置顶小窗，不在主窗口内部，固定主屏工作区右下角（避开任务栏）。
         let notice=self.incoming_notice.lock().map(|n|n.clone()).unwrap_or_default();
+        let toast_key=if notice.active{format!("{}|{}|{}|{}",notice.name,notice.completed,notice.total,notice.path)}else{String::new()};
+        if toast_key!=self.last_toast_key { self.last_toast_key=toast_key; self.toast_place_frames=if notice.active{5}else{0}; }
         if notice.active {
             let toast_height=if notice.completed{154.0}else{140.0};
             let builder=egui::ViewportBuilder::default().with_title(RECEIVE_TOAST_TITLE).with_decorations(false).with_resizable(false).with_always_on_top().with_taskbar(false).with_inner_size(Vec2::new(430.0,toast_height));
@@ -953,8 +998,8 @@ impl eframe::App for PairingApp {
                     egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(14.0).inner_margin(14.0).show(ui,|ui|{
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui|{ui.label(RichText::new(if notice.completed{"接收完成"}else{"正在接收文件"}).size(15.0).strong().color(if notice.completed{PRIMARY_DARK}else{PRIMARY}));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                            if ui.add(compact_button("关闭",Color32::from_rgb(239,244,240),MUTED)).clicked(){if let Ok(mut n)=self.incoming_notice.lock(){n.active=false;}}
-                            if ui.add(compact_button("存储位置查看",Color32::from_rgb(239,244,240),INK)).clicked(){let _=std::process::Command::new("explorer.exe").arg(format!("/select,{}",if notice.completed{notice.path.clone()}else{self.download_dir.clone()})).spawn();}
+                            if ui.add(compact_button("关闭",Color32::from_rgb(239,244,240),MUTED)).clicked(){crate::logging::info("receive toast close clicked");if let Ok(mut n)=self.incoming_notice.lock(){n.active=false;} toast_ctx.request_repaint();}
+                            if ui.add(compact_button("存储位置查看",Color32::from_rgb(239,244,240),INK)).clicked(){crate::logging::info("receive toast reveal clicked");let target=if notice.completed{notice.path.clone()}else{self.download_dir.clone()};let _=std::process::Command::new("explorer.exe").arg(format!("/select,{}",target)).spawn();}
                         });});
                         ui.add_space(4.0);
                         let short_text=|s:&str,limit:usize|->String{if s.chars().count()>limit{format!("{}…",s.chars().take(limit.saturating_sub(1)).collect::<String>())}else{s.to_string()}};
@@ -964,12 +1009,13 @@ impl eframe::App for PairingApp {
                             ui.label(RichText::new(format!("{} / {} · 保存到 {}",human_bytes(notice.received),human_bytes(notice.total),self.download_dir.trim())).size(11.0).color(MUTED));
                         } else {
                             ui.label(RichText::new(short_text(&format!("{} · {}",human_bytes(notice.received),notice.path),58)).size(11.0).color(MUTED)).on_hover_text(&notice.path);ui.add_space(3.0);
-                            if ui.add(compact_button("打开",PRIMARY,Color32::WHITE)).clicked(){let _=std::process::Command::new("explorer.exe").arg(&notice.path).spawn();}
+                            if ui.add(compact_button("打开",PRIMARY,Color32::WHITE)).clicked(){crate::logging::info("receive toast open clicked");let _=std::process::Command::new("explorer.exe").arg(&notice.path).spawn();}
                         }
                     });
                 });
             });
-            #[cfg(windows)] { let _=crate::instance::place_bottom_right_title(RECEIVE_TOAST_TITLE,430,200); }
+            // 只在出现/进度切换后等待新高度稳定再定位一次；不在每帧SetWindowPos，避免打断按钮按压。
+            if self.toast_place_frames>0 { self.toast_place_frames-=1; if self.toast_place_frames==0 { #[cfg(windows)] { let _=crate::instance::place_bottom_right_title(RECEIVE_TOAST_TITLE,430,toast_height as i32); } } }
         }
     }
 }
