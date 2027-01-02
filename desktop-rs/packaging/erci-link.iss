@@ -2,7 +2,7 @@
 ; Per-user install (no admin by default), user-selectable destination, real uninstaller and embedded icon.
 ; Silent: ErciLink-Setup-0.1.65.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\ErciLink"
 #define MyAppName "ErciLink"
-#define MyAppVersion "0.1.70"
+#define MyAppVersion "0.1.71"
 #define MyAppPublisher "ErciLink"
 #define MyAppExeName "erci-link-desktop.exe"
 

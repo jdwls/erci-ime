@@ -114,7 +114,7 @@ class AccountLinkTest {
     @Test fun `resumes from persisted aligned part and sends only remaining chunks`() {
         val tcpA=freeTcp(); val tcpB=freeTcp(); val udpA=freeUdp(); val udpB=freeUdp(); val dir=Files.createTempDirectory("erci-resume-dst").toFile(); val dir2=Files.createTempDirectory("erci-resume-src").toFile()
         val paired=CountDownLatch(2); val senderOffsets=CopyOnWriteArrayList<Long>(); val received=CopyOnWriteArrayList<AccountLinkEvent.FileReceived>(); val done=CountDownLatch(1)
-        val creds=AccountCredentials("resume@example","Resume-Password-2026"); val chunk=1024*1024
+        val creds=AccountCredentials("resume@example","Resume-Password-2026"); val chunk=4*1024*1024
         val total=chunk*2+333333
         val payload=ByteArray(total){((it*17+it/31)%253).toByte()}; val file=java.io.File(dir2,"断点续传.bin").apply{writeBytes(payload)}
         val hash=java.security.MessageDigest.getInstance("SHA-256").digest(payload).joinToString(""){"%02x".format(it)}

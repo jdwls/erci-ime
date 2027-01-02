@@ -37,12 +37,16 @@ import javax.crypto.spec.SecretKeySpec
 
 const val ACCOUNT_LINK_VERSION = 1
 private const val MAX_CLIPBOARD_BYTES = 64 * 1024
-private const val MAX_E2E_ENVELOPE_BYTES = 2 * 1024 * 1024
+private const val MAX_E2E_ENVELOPE_BYTES = 12 * 1024 * 1024
 private const val FILE_CHUNK_BYTES = 1024 * 1024
+// v0.1.70：新端协商4MiB分块；旧端未回传能力时使用1MiB兼容线格式。
+private const val PREFERRED_CHUNK_BYTES = 4 * 1024 * 1024
 private const val MAX_FILE_BYTES = 4L * 1024 * 1024 * 1024
 private val FILE_KINDS = setOf("file_offer", "file_chunk", "file_ack")
 const val ACCOUNT_LINK_TCP_PORT = 47833
 const val ACCOUNT_LINK_UDP_PORT = 48101
+/** 已认证连接空闲时的应用层心跳间隔：锁屏/切网后保持 NAT 映射并尽早发现静默断线；对端忽略未知行，不改线协议。 */
+const val ACCOUNT_LINK_HEARTBEAT_MS = 25_000L
 private const val TAG_PREFIX = "ERCALINK_ACCOUNT|1|"
 
 @Serializable
@@ -90,10 +94,10 @@ sealed interface AccountLinkEvent {
 
 @Serializable private data class E2eEnvelope(val v: Int = ACCOUNT_LINK_VERSION, val kind: String, val from: String, val nonce: String, val cipher: String)
 @Serializable private data class ClipboardPayload(val type: String, val text: String)
-@Serializable private data class FileOfferPayload(val type: String, val transfer_id: String, val name: String, val size: Long, val sha256: String)
+@Serializable private data class FileOfferPayload(val type: String, val transfer_id: String, val name: String, val size: Long, val sha256: String, val chunk_bytes: Int? = null)
 @Serializable private data class FileChunkPayload(val type: String, val transfer_id: String, val index: Int, val offset: Long, val data: String)
-@Serializable private data class FileAckPayload(val type: String, val transfer_id: String, val offset: Long)
-private data class IncomingFile(val raf: RandomAccessFile, val temp: File, val name: String, val size: Long, val sha256: String, var received: Long, var nextIndex: Int, val digest: MessageDigest)
+@Serializable private data class FileAckPayload(val type: String, val transfer_id: String, val offset: Long, val chunk_bytes: Int? = null)
+private data class IncomingFile(val raf: RandomAccessFile, val temp: File, val name: String, val size: Long, val sha256: String, var received: Long, var nextIndex: Int, val digest: MessageDigest, val chunkBytes: Int = FILE_CHUNK_BYTES)
 
 @Serializable private data class HelloWire(
     val v: Int = ACCOUNT_LINK_VERSION,
@@ -142,14 +146,14 @@ class AccountLinkNode(
     private val random = SecureRandom()
     private val running = AtomicBoolean(false)
     private val connections = ConcurrentHashMap<String, Socket>()
-    private val pendingAcks = ConcurrentHashMap<String, CompletableFuture<Long>>()
+    private val pendingAcks = ConcurrentHashMap<String, CompletableFuture<FileAckPayload>>()
     @Volatile private var cancelFileRequested = false
     /** 请求取消当前发送：只停止后续分块，接收端已确认的.erci-part保留供下次续传。 */
     fun cancelFileSend() { cancelFileRequested = true }
     /** 仅报告最近一次发送是否收到取消；用于批量分享在部分设备已成功后暂停余下文件。 */
     fun wasFileSendCancelled(): Boolean = cancelFileRequested
     private val threads = CopyOnWriteArrayList<Thread>()
-    private val json = Json { ignoreUnknownKeys = false }
+    private val json = Json { ignoreUnknownKeys = true } // v0.1.70：前向兼容可选chunk能力字段；旧端默认仍1MiB
     @Volatile private var server: ServerSocket? = null
     @Volatile private var udp: DatagramSocket? = null
 
@@ -305,8 +309,10 @@ class AccountLinkNode(
         val old = connections.put(peer.deviceId, socket)
         if (old != null && old !== socket) runCatching { old.close() }
         socket.soTimeout = 1000
+        runCatching { socket.keepAlive = true; socket.tcpNoDelay = true; socket.sendBufferSize = maxOf(socket.sendBufferSize, 2 * 1024 * 1024); socket.receiveBufferSize = maxOf(socket.receiveBufferSize, 2 * 1024 * 1024) }
         onEvent(AccountLinkEvent.Paired(peer))
         val incoming = HashMap<String, IncomingFile>()
+        var lastHeartbeatAt = System.currentTimeMillis()
         try {
             while (running.get() && !socket.isClosed) {
                 try {
@@ -321,6 +327,15 @@ class AccountLinkNode(
                     val payload = runCatching { json.decodeFromString<ClipboardPayload>(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
                     if (payload.type == "clipboard") onEvent(AccountLinkEvent.Clipboard(env.from, payload.text))
                 } catch (_: SocketTimeoutException) { /* keep-alive wait */ }
+                // 空闲心跳：`{"v":1}` 是合法 JSON 但不是 E2eEnvelope，Rust/Kotlin 对端解析失败都会忽略并继续读下一行。
+                // 作用：锁屏/切网后保持 TCP 与 NAT 映射、让静默断线尽快触发 Disconnected 并自动重新发现配对。
+                val now = System.currentTimeMillis()
+                if (now - lastHeartbeatAt >= ACCOUNT_LINK_HEARTBEAT_MS) {
+                    lastHeartbeatAt = now
+                    synchronized(socket) {
+                        val out = socket.getOutputStream(); out.write(HEARTBEAT_LINE); out.flush()
+                    }
+                }
             }
         } catch (_: Exception) { }
         if (connections.remove(peer.deviceId, socket)) onEvent(AccountLinkEvent.Disconnected(peer.deviceId))
@@ -350,8 +365,9 @@ class AccountLinkNode(
                     if (!safeName(p.name) || p.size <= 0 || p.size > MAX_FILE_BYTES || p.sha256.length != 64 || !p.sha256.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) { fail("文件名、大小或摘要无效"); return }
                     if (!dir.exists() && !dir.mkdirs()) { fail("无法创建接收目录"); return }
                     val temp = File(dir, ".${p.transfer_id}.erci-part")
+                    val chunkBytes = p.chunk_bytes?.takeIf { it == PREFERRED_CHUNK_BYTES || it == FILE_CHUNK_BYTES } ?: FILE_CHUNK_BYTES
                     val existing = if (temp.isFile) temp.length() else 0L
-                    var aligned = (existing / FILE_CHUNK_BYTES) * FILE_CHUNK_BYTES
+                    var aligned = (existing / chunkBytes) * chunkBytes
                     if (aligned >= p.size) aligned = 0
                     val digest = MessageDigest.getInstance("SHA-256")
                     val raf = RandomAccessFile(temp, "rw")
@@ -360,13 +376,13 @@ class AccountLinkNode(
                         while (left > 0) { val n = raf.read(buf, 0, minOf(left, buf.size.toLong()).toInt()); if (n < 0) break; digest.update(buf, 0, n); left -= n }
                     } else raf.setLength(0)
                     raf.seek(aligned)
-                    incoming[p.transfer_id] = IncomingFile(raf, temp, p.name, p.size, p.sha256.lowercase(), aligned, (aligned / FILE_CHUNK_BYTES).toInt(), digest)
+                    incoming[p.transfer_id] = IncomingFile(raf, temp, p.name, p.size, p.sha256.lowercase(), aligned, (aligned / chunkBytes).toInt(), digest, chunkBytes)
                     onEvent(AccountLinkEvent.FileProgress(p.transfer_id, p.name, aligned, p.size))
-                    sendEncryptedTo(peer.deviceId, "file_ack", json.encodeToString(FileAckPayload("file_ack", p.transfer_id, aligned)))
+                    sendEncryptedTo(peer.deviceId, "file_ack", json.encodeToString(FileAckPayload("file_ack", p.transfer_id, aligned, chunkBytes)))
                 }
                 "file_ack" -> {
                     val a = json.decodeFromString<FileAckPayload>(bytes.toString(Charsets.UTF_8))
-                    if (a.type == "file_ack" && validTransferId(a.transfer_id)) pendingAcks[ackKey(peer.deviceId, a.transfer_id)]?.complete(a.offset)
+                    if (a.type == "file_ack" && validTransferId(a.transfer_id)) pendingAcks[ackKey(peer.deviceId, a.transfer_id)]?.complete(a)
                 }
                 "file_chunk" -> {
                     val p = json.decodeFromString<FileChunkPayload>(bytes.toString(Charsets.UTF_8))
@@ -377,7 +393,7 @@ class AccountLinkNode(
                     }
                     if (st == null) { onEvent(AccountLinkEvent.FileError(p.transfer_id, "没有对应的文件请求")); return }
                     val data = runCatching { Base64.getUrlDecoder().decode(p.data) }.getOrNull()
-                    if (p.type != "file_chunk" || data == null || data.isEmpty() || data.size > FILE_CHUNK_BYTES || p.index != st.nextIndex || p.offset != st.received || st.received + data.size > st.size) { fail("文件分块序号/偏移不连续或超长"); return }
+                    if (p.type != "file_chunk" || data == null || data.isEmpty() || data.size > st.chunkBytes || p.index != st.nextIndex || p.offset != st.received || st.received + data.size > st.size) { fail("文件分块序号/偏移不连续或超长"); return }
                     st.raf.write(data); st.digest.update(data); st.received += data.size; st.nextIndex += 1
                     onEvent(AccountLinkEvent.FileProgress(p.transfer_id, st.name, st.received, st.size))
                     if (st.received == st.size) {
@@ -460,17 +476,19 @@ class AccountLinkNode(
         val total = file.length(); require(total in 1..MAX_FILE_BYTES) { "文件须为1字节至4GiB" }
         val sha = MessageDigest.getInstance("SHA-256"); file.inputStream().use { input -> val b = ByteArray(64 * 1024); while (true) { val n = input.read(b); if (n < 0) break; sha.update(b, 0, n) } }
         val digest = hex(sha.digest()); val tid = hex(MessageDigest.getInstance("SHA-256").digest("erci-file-v1|$name|$total|$digest".toByteArray(Charsets.UTF_8))).take(32)
-        val ack = CompletableFuture<Long>(); val pendingKey = ackKey(peerId, tid); pendingAcks[pendingKey] = ack
+        val ack = CompletableFuture<FileAckPayload>(); val pendingKey = ackKey(peerId, tid); pendingAcks[pendingKey] = ack
         try {
             onEvent(AccountLinkEvent.FileProgress(tid, name, 0, total))
-            sendEncryptedTo(peerId, "file_offer", json.encodeToString(FileOfferPayload("file_offer", tid, name, total, digest)))
-            val start = ack.get(15, TimeUnit.SECONDS)
-            require(start >= 0 && start < total && start % FILE_CHUNK_BYTES == 0L) { "接收端续传偏移无效" }
+            sendEncryptedTo(peerId, "file_offer", json.encodeToString(FileOfferPayload("file_offer", tid, name, total, digest, PREFERRED_CHUNK_BYTES)))
+            val ackValue = ack.get(15, TimeUnit.SECONDS)
+            val start = ackValue.offset
+            val chunkBytes = ackValue.chunk_bytes?.takeIf { it == PREFERRED_CHUNK_BYTES || it == FILE_CHUNK_BYTES } ?: FILE_CHUNK_BYTES
+            require(start >= 0 && start < total && start % chunkBytes == 0L) { "接收端续传偏移无效" }
             RandomAccessFile(file, "r").use { src ->
-                src.seek(start); var offset = start; var index = (start / FILE_CHUNK_BYTES).toInt()
+                src.seek(start); var offset = start; var index = (start / chunkBytes).toInt()
                 while (offset < total) {
                     if (cancelFileRequested) throw IllegalStateException("发送已取消，保留临时文件供续传")
-                    val want = minOf(total - offset, FILE_CHUNK_BYTES.toLong()).toInt(); val data = ByteArray(want); src.readFully(data)
+                    val want = minOf(total - offset, chunkBytes.toLong()).toInt(); val data = ByteArray(want); src.readFully(data)
                     sendEncryptedTo(peerId, "file_chunk", json.encodeToString(FileChunkPayload("file_chunk", tid, index, offset, b64(data))))
                     offset += want; index++; onEvent(AccountLinkEvent.FileProgress(tid, name, offset, total))
                 }
@@ -533,6 +551,7 @@ class AccountLinkNode(
     }
 
     companion object {
+        private val HEARTBEAT_LINE = "{\"v\":1}\n".toByteArray(Charsets.UTF_8)
         fun validate(account: String, password: String): String? = AccountCredentials.validate(account, password)
         fun deriveKey(account: String, password: CharArray): ByteArray {
             val normalized = AccountCredentials.normalizeAccount(account)
