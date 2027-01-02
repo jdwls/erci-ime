@@ -1,6 +1,6 @@
 [package]
 name = "erci-link-desktop"
-version = "0.1.69"
+version = "0.1.70"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "ErciLink Windows desktop rewrite in Rust"

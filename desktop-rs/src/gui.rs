@@ -175,6 +175,7 @@ struct PairingApp {
     show_history: bool,
     page: Page,
     clip_history: crate::clipboard_history::ClipboardHistory,
+    clip_search: String,
     last_history_incoming: String,
     clipboard_popup: bool,
     position_popup_frames: u8,
@@ -240,7 +241,7 @@ impl PairingApp {
             history: Arc::new(Mutex::new(Vec::new())), history_note: "输入并成功配对的账号密码可解密本机历史".into(), history_enabled: Arc::new(AtomicBool::new(history_enabled)),
             send_text: String::new(), send_file: String::new(), clip_status: Arc::new(Mutex::new("自动同步默认关闭；开启后仅非敏感单条纯文本自动加密发送到全部在线设备，并加密保存在软件目录 information\\clipboard。".into())),
             received: Arc::new(Mutex::new(String::new())), clipboard, clip_sync, activation, download_dir, device_name, prefs_note: String::new(), tray, allow_exit:false, pending_send: Vec::new(), context_note: String::new(), outgoing: Arc::new(Mutex::new(OutgoingState::default())), protected_credentials, show_settings: false, show_history: false,
-            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
+            page: Page::Files, clip_history: crate::clipboard_history::ClipboardHistory::load_default(), clip_search: String::new(), last_history_incoming: String::new(), clipboard_popup: false, position_popup_frames: 0, popup_placement: None, last_toast_key: String::new(), toast_place_frames: 0, hotkey_spec, hotkey_note: hotkey_note.clone(), incoming_notice: Arc::new(Mutex::new(IncomingNotice::default())), pending_target_choice: Vec::new(), sender_target: None };
         crate::logging::info(&format!("clipboard encrypted store loaded entries={}",app.clip_history.len()));
         // 载入时已过滤应用自身说明文字；立即原子重写，清除旧版本误收集的说明记录，不写明文。
         if let Err(e)=app.clip_history.save_default(){crate::logging::warn(&format!("clipboard history cleanup save failed: {e}"));}
@@ -360,8 +361,10 @@ impl PairingApp {
         let hotkey=crate::global_hotkey::take_triggered();
         if TRAY_CLIP_REQUESTED.swap(false,Ordering::SeqCst) || hotkey { self.open_clipboard_popup(ctx); }
     }
-    fn open_clipboard_popup(&mut self,ctx:&egui::Context){ if !self.pending_target_choice.is_empty(){return;} self.clipboard_popup=true; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,356.0))); self.popup_placement=Some((390,356)); self.position_popup_frames=4; }
-    fn close_clipboard_popup(&mut self,ctx:&egui::Context){ self.clipboard_popup=false; self.pending_target_choice.clear(); self.sender_target=None; ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0))); self.popup_placement=Some((900,780)); self.position_popup_frames=4; }
+    fn open_clipboard_popup(&mut self,ctx:&egui::Context){ if !self.pending_target_choice.is_empty(){return;} self.clipboard_popup=true; self.clip_search.clear(); self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(390.0,386.0))); self.popup_placement=Some((390,386)); self.position_popup_frames=4; }
+    /// 点剪贴板小窗的×：只关闭小窗并回到后台托盘，不显示/唤起主窗口；“返回主窗口”按钮才切换到主界面。
+    fn hide_clipboard_popup_to_tray(&mut self,ctx:&egui::Context){ self.clipboard_popup=false; self.clip_search.clear(); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0))); self.popup_placement=Some((900,780)); self.position_popup_frames=4; ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false)); }
+    fn close_clipboard_popup(&mut self,ctx:&egui::Context){ self.clipboard_popup=false; self.clip_search.clear(); self.pending_target_choice.clear(); self.sender_target=None; ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(900.0,780.0))); self.popup_placement=Some((900,780)); self.position_popup_frames=4; }
     fn open_target_picker(&mut self,ctx:&egui::Context,paths:Vec<std::path::PathBuf>){ self.clipboard_popup=false; self.pending_target_choice.extend(paths); self.sender_target=None; self.page=Page::Files; self.show_window(ctx); ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(360.0,460.0))); self.popup_placement=Some((360,460)); self.position_popup_frames=4; }
 
     fn queue_files(&self, paths:Vec<std::path::PathBuf>) { let items=paths.into_iter().map(|path|QueuedFile{path,selected_peer:None}).collect(); self.queue_items(items); }
@@ -640,10 +643,15 @@ impl PairingApp {
             ui.label(RichText::new("剪贴板记录").size(16.0).strong().color(INK));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                 if ui.add(compact_button("返回主窗口",Color32::from_rgb(223,239,227),PRIMARY_DARK)).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
-                if titlebar_control(ui,TitlebarGlyph::Close).clicked(){let ctx=ui.ctx().clone();self.close_clipboard_popup(&ctx);}
+                if titlebar_control(ui,TitlebarGlyph::Close).on_hover_text("关闭剪贴板小窗并驻留托盘（不打开主窗口）").clicked(){let ctx=ui.ctx().clone();self.hide_clipboard_popup_to_tray(&ctx);}
             });
         });
         ui.add_space(6.0);
+        // 搜索只过滤本机已解密的剪贴板历史；输入词不写日志、不发送、不落盘。
+        egui::Frame::new().fill(Color32::from_rgb(242,247,243)).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(9.0).inner_margin(egui::Margin::symmetric(9,4)).show(ui,|ui|{
+            ui.horizontal(|ui|{ui.label(RichText::new("搜索").size(11.5).strong().color(PRIMARY_DARK));ui.add(egui::TextEdit::singleline(&mut self.clip_search).hint_text("过滤剪贴板记录…").frame(false).desired_width(f32::INFINITY));});
+        });
+        ui.add_space(5.0);
         let mut copy:Option<String>=None;
         egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(12.0).inner_margin(12.0).show(ui,|ui|{
             ui.set_min_height(ui.available_height().max(0.0));
@@ -655,8 +663,8 @@ impl PairingApp {
             let error_only=self.clip_status.lock().map(|s|s.contains("失败")||s.contains("不可用")||s.contains("不可用")).unwrap_or(false);
             if error_only{ui.label(RichText::new(self.clip_status.lock().map(|s|s.clone()).unwrap_or_default()).size(11.5).color(WARN));}
             ui.add_space(6.0);
-            let records=self.clip_history.all();
-            if records.is_empty(){ui.label(RichText::new("暂无记录").size(12.0).color(MUTED));}
+            let records=self.clip_history.search(&self.clip_search);
+            if records.is_empty(){ui.label(RichText::new(if self.clip_search.trim().is_empty(){"暂无记录"}else{"没有匹配的记录"}).size(12.0).color(MUTED));}
             let max_h=(ui.available_height()-2.0).max(64.0);
             egui::ScrollArea::vertical().id_salt("clipboard_record_viewer").max_height(max_h).auto_shrink([false,false]).show(ui,|ui|{
                 for rec in records{
