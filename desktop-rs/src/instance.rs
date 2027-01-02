@@ -53,7 +53,8 @@ pub fn place_bottom_right_title(title:&str,width:i32,height:i32)->bool {
     if unsafe{SystemParametersInfoW(0x0030,0,&mut area,0)}==0{return false;}
     // DPI缩放后egui会设定实际物理尺寸；用真实窗口矩形定位并保留大小，避免按逻辑像素算宽导致右边裁切。
     let mut actual=Rect::default(); if unsafe{GetWindowRect(hwnd,&mut actual)}==0{return false;}
-    let (w,h)=((actual.right-actual.left).max(width.max(320)),(actual.bottom-actual.top).max(height.max(260)));
+    let _=(width,height); // 实际尺寸由winit/egui与DPI决定；定位必须用真实物理像素，不能再用经验下限改变留白。
+    let (w,h)=((actual.right-actual.left).max(1),(actual.bottom-actual.top).max(1));
     let x=(area.right-w-10).max(area.left); let y=(area.bottom-h-10).max(area.top);
     unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),x,y,0,0,0x0001|0x0004|0x0010)!=0}
 }

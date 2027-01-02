@@ -946,7 +946,8 @@ impl eframe::App for PairingApp {
         // v0.1.66：接收进度/完成是独立原生置顶小窗，不在主窗口内部，固定主屏工作区右下角（避开任务栏）。
         let notice=self.incoming_notice.lock().map(|n|n.clone()).unwrap_or_default();
         if notice.active {
-            let builder=egui::ViewportBuilder::default().with_title(RECEIVE_TOAST_TITLE).with_decorations(false).with_resizable(false).with_always_on_top().with_taskbar(false).with_inner_size(Vec2::new(430.0,200.0));
+            let toast_height=if notice.completed{154.0}else{140.0};
+            let builder=egui::ViewportBuilder::default().with_title(RECEIVE_TOAST_TITLE).with_decorations(false).with_resizable(false).with_always_on_top().with_taskbar(false).with_inner_size(Vec2::new(430.0,toast_height));
             let _=ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("erci-incoming-receive-toast"),builder,|toast_ctx,_class|{
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(egui::Margin::same(0))).show(toast_ctx,|ui|{
                     egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(14.0).inner_margin(14.0).show(ui,|ui|{
@@ -956,12 +957,13 @@ impl eframe::App for PairingApp {
                             if ui.add(compact_button("存储位置查看",Color32::from_rgb(239,244,240),INK)).clicked(){let _=std::process::Command::new("explorer.exe").arg(format!("/select,{}",if notice.completed{notice.path.clone()}else{self.download_dir.clone()})).spawn();}
                         });});
                         ui.add_space(4.0);
-                        ui.label(RichText::new(&notice.name).size(13.0).strong().color(INK));
+                        let short_text=|s:&str,limit:usize|->String{if s.chars().count()>limit{format!("{}…",s.chars().take(limit.saturating_sub(1)).collect::<String>())}else{s.to_string()}};
+                        ui.label(RichText::new(short_text(&notice.name,40)).size(13.0).strong().color(INK)).on_hover_text(&notice.name);
                         if !notice.completed {
                             let f=if notice.total>0{notice.received as f32/notice.total as f32}else{0.0};ui.add(egui::ProgressBar::new(f.clamp(0.0,1.0)).show_percentage().fill(PRIMARY));
                             ui.label(RichText::new(format!("{} / {} · 保存到 {}",human_bytes(notice.received),human_bytes(notice.total),self.download_dir.trim())).size(11.0).color(MUTED));
                         } else {
-                            ui.label(RichText::new(format!("{} · {}",human_bytes(notice.received),notice.path)).size(11.0).color(MUTED));ui.add_space(3.0);
+                            ui.label(RichText::new(short_text(&format!("{} · {}",human_bytes(notice.received),notice.path),58)).size(11.0).color(MUTED)).on_hover_text(&notice.path);ui.add_space(3.0);
                             if ui.add(compact_button("打开",PRIMARY,Color32::WHITE)).clicked(){let _=std::process::Command::new("explorer.exe").arg(&notice.path).spawn();}
                         }
                     });
