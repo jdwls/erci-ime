@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WINDOW_TITLE: &str = "ErciLink · Rust";
+const RECEIVE_TOAST_TITLE: &str = "ErciLink 接收提示";
 // cutsame 风格：Material 绿色种子 #2F6F4E，近白 surface + 浅绿灰卡片 + 低对比描边。
 const BG: Color32 = Color32::WHITE;
 const CARD: Color32 = Color32::WHITE;
@@ -942,21 +943,31 @@ impl eframe::App for PairingApp {
                 for d in [5.0_f32, 10.0, 15.0] { p.line_segment([grip.right_bottom() - Vec2::new(d, 0.0), grip.right_bottom() - Vec2::new(0.0, d)], stroke); }
             }
         });
-        // v0.1.64：接收文件进度/完成提示贴在窗口右下角；收到文件请求时会唤起窗口。
+        // v0.1.66：接收进度/完成是独立原生置顶小窗，不在主窗口内部，固定主屏工作区右下角（避开任务栏）。
         let notice=self.incoming_notice.lock().map(|n|n.clone()).unwrap_or_default();
         if notice.active {
-            egui::Area::new(egui::Id::new("incoming_receive_bottom_right")).anchor(egui::Align2::RIGHT_BOTTOM,Vec2::new(-18.0,-18.0)).order(egui::Order::Foreground).show(ctx,|ui|{
-                egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(14.0).inner_margin(14.0).show(ui,|ui|{
-                    ui.set_width(330.0);
-                    ui.horizontal(|ui|{ui.label(RichText::new(if notice.completed{"✓  接收完成"}else{"↓  正在接收文件"}).size(14.0).strong().color(if notice.completed{PRIMARY_DARK}else{PRIMARY}));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add(compact_button("关闭",Color32::from_rgb(239,244,240),MUTED)).clicked(){if let Ok(mut n)=self.incoming_notice.lock(){n.active=false;}}});});
-                    ui.label(RichText::new(&notice.name).size(12.5).color(INK));
-                    if !notice.completed { let f=if notice.total>0{notice.received as f32/notice.total as f32}else{0.0};ui.add(egui::ProgressBar::new(f.clamp(0.0,1.0)).show_percentage().fill(PRIMARY));ui.label(RichText::new(format!("{} / {} · 保存到 {}",human_bytes(notice.received),human_bytes(notice.total),self.download_dir.trim())).size(11.0).color(MUTED)); }
-                    else { ui.label(RichText::new(format!("{} · {}",human_bytes(notice.received),notice.path)).size(11.0).color(MUTED));ui.horizontal(|ui|{
-                        if ui.add(compact_button("打开",PRIMARY,Color32::WHITE)).clicked(){let _=std::process::Command::new("explorer.exe").arg(&notice.path).spawn();}
-                        if ui.add(compact_button("存储位置查看",Color32::from_rgb(239,244,240),INK)).clicked(){let _=std::process::Command::new("explorer.exe").arg(format!("/select,{}",notice.path)).spawn();}
-                    }); }
+            let builder=egui::ViewportBuilder::default().with_title(RECEIVE_TOAST_TITLE).with_decorations(false).with_resizable(false).with_always_on_top().with_taskbar(false).with_inner_size(Vec2::new(430.0,200.0));
+            let _=ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("erci-incoming-receive-toast"),builder,|toast_ctx,_class|{
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(egui::Margin::same(0))).show(toast_ctx,|ui|{
+                    egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0,BORDER)).corner_radius(14.0).inner_margin(14.0).show(ui,|ui|{
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui|{ui.label(RichText::new(if notice.completed{"接收完成"}else{"正在接收文件"}).size(15.0).strong().color(if notice.completed{PRIMARY_DARK}else{PRIMARY}));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                            if ui.add(compact_button("关闭",Color32::from_rgb(239,244,240),MUTED)).clicked(){if let Ok(mut n)=self.incoming_notice.lock(){n.active=false;}}
+                            if ui.add(compact_button("存储位置查看",Color32::from_rgb(239,244,240),INK)).clicked(){let _=std::process::Command::new("explorer.exe").arg(format!("/select,{}",if notice.completed{notice.path.clone()}else{self.download_dir.clone()})).spawn();}
+                        });});
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(&notice.name).size(13.0).strong().color(INK));
+                        if !notice.completed {
+                            let f=if notice.total>0{notice.received as f32/notice.total as f32}else{0.0};ui.add(egui::ProgressBar::new(f.clamp(0.0,1.0)).show_percentage().fill(PRIMARY));
+                            ui.label(RichText::new(format!("{} / {} · 保存到 {}",human_bytes(notice.received),human_bytes(notice.total),self.download_dir.trim())).size(11.0).color(MUTED));
+                        } else {
+                            ui.label(RichText::new(format!("{} · {}",human_bytes(notice.received),notice.path)).size(11.0).color(MUTED));ui.add_space(3.0);
+                            if ui.add(compact_button("打开",PRIMARY,Color32::WHITE)).clicked(){let _=std::process::Command::new("explorer.exe").arg(&notice.path).spawn();}
+                        }
+                    });
                 });
             });
+            #[cfg(windows)] { let _=crate::instance::place_bottom_right_title(RECEIVE_TOAST_TITLE,430,200); }
         }
     }
 }

@@ -45,14 +45,17 @@ pub fn place_bottom_right_title(title:&str,width:i32,height:i32)->bool {
     #[link(name="user32")] extern "system" {
         fn SystemParametersInfoW(action:u32,param:u32,data:*mut Rect,update:u32)->i32;
         fn SetWindowPos(hwnd:*mut c_void,insert_after:*mut c_void,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32;
+        fn GetWindowRect(hwnd:*mut c_void,rect:*mut Rect)->i32;
     }
     let wide:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
     let hwnd=unsafe{FindWindowW(std::ptr::null(),wide.as_ptr())}; if hwnd.is_null(){return false;}
     let mut area=Rect::default();
     if unsafe{SystemParametersInfoW(0x0030,0,&mut area,0)}==0{return false;}
-    let (w,h)=(width.max(320),height.max(260));
+    // DPI缩放后egui会设定实际物理尺寸；用真实窗口矩形定位并保留大小，避免按逻辑像素算宽导致右边裁切。
+    let mut actual=Rect::default(); if unsafe{GetWindowRect(hwnd,&mut actual)}==0{return false;}
+    let (w,h)=((actual.right-actual.left).max(width.max(320)),(actual.bottom-actual.top).max(height.max(260)));
     let x=(area.right-w-10).max(area.left); let y=(area.bottom-h-10).max(area.top);
-    unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),x,y,w,h,0x0004|0x0010|0x0020)!=0}
+    unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),x,y,0,0,0x0001|0x0004|0x0010)!=0}
 }
 
 /// Ask the actual hidden window to close normally; GUI only permits this after tray Quit flag.
